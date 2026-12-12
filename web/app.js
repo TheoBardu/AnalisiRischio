@@ -69,7 +69,7 @@ const S = {
   attrezzatureSporche: {},
   risultatiVibrazioni: null,
 
-  esecuzione: { inCorso: false, passi: [], righe: [], filtro: 'tutti', coda: true, inizio: 0 },
+  esecuzione: { inCorso: false, passi: [], righe: [], seq: 0, filtro: 'tutti', coda: true, inizio: 0 },
 
   // spia di attivita': quante chiamate sono in volo, se c'e' stato un errore
   // e fino a quando tenerla accesa comunque (antisfarfallio)
@@ -751,16 +751,29 @@ const ICONE_PASSO = {
 const COLORI_LIVELLO = { info: 'color-mix(in srgb,var(--color-text) 55%,transparent)',
                          warning: 'var(--colore-avviso)', error: 'var(--colore-testo-allerta)' };
 
-SCHERMATE.log = function () {
-  const e = S.esecuzione;
-  const conteggi = { tutti: e.righe.length, info: 0, warning: 0, error: 0 };
-  for (const r of e.righe) conteggi[r.livello] = (conteggi[r.livello] || 0) + 1;
+/*
+ * Il log si disegna per intero solo entrando nella schermata o agli eventi
+ * rari (avvio, fine). Durante l'esecuzione le righe arrivano a centinaia al
+ * secondo: aggiornaLogIncrementale() accoda soltanto quelle nuove e rifa' i
+ * pochi blocchi che cambiano (passi, barra, conteggi), cosi' il costo di una
+ * riga non dipende da quante ce ne sono gia'.
+ */
+function rigaLog(r) {
+  return `<div class="logline" style="border-left-color:${r.livello === 'info' ? 'transparent' : COLORI_LIVELLO[r.livello]};font-size:11.5px;line-height:1.85">
+      <span class="mono" style="color:color-mix(in srgb,var(--color-text) 32%,transparent);margin-right:8px">${esc(r.t)}</span>
+      <span class="mono" style="color:${COLORI_LIVELLO[r.livello]};margin-right:8px">${esc(r.livello.toUpperCase().padEnd(7))}</span>
+      <span>${esc(r.msg)}</span></div>`;
+}
 
-  const visibili = e.filtro === 'tutti' ? e.righe : e.righe.filter((r) => r.livello === e.filtro);
+function rigaLogVisibile(r, filtro) { return filtro === 'tutti' || r.livello === filtro; }
+
+function avanzamentoLog(e) {
   const fatti = e.passi.filter((p) => p.stato === 'fatto' || p.stato === 'saltato').length;
-  const avanzamento = e.passi.length ? Math.round(fatti / e.passi.length * 100) : 0;
+  return e.passi.length ? Math.round(fatti / e.passi.length * 100) : 0;
+}
 
-  const passi = e.passi.map((p) => {
+function passiLog(e) {
+  return e.passi.map((p) => {
     const [icona, colore] = ICONE_PASSO[p.stato || 'attesa'];
     return `<div style="display:flex;align-items:center;gap:9px;padding:5px 0;font-size:12.5px;opacity:${p.stato && p.stato !== 'attesa' ? 1 : .5}">
       <i class="${icona}" style="color:${colore};font-size:14px"></i>
@@ -768,19 +781,27 @@ SCHERMATE.log = function () {
       ${p.pipeline ? `<span class="tag" style="font-size:10px">${esc(p.pipeline)}</span>` : ''}
       <span class="mono" style="font-size:11px;color:color-mix(in srgb,var(--color-text) 40%,transparent)">${esc(p.msg || '')}</span>
     </div>`;
-  }).join('');
+  }).join('') || '<p class="msub">i passi compaiono all\'avvio dell\'analisi</p>';
+}
 
-  const righe = visibili.map((r) => `
-    <div class="logline" style="border-left-color:${r.livello === 'info' ? 'transparent' : COLORI_LIVELLO[r.livello]};font-size:11.5px;line-height:1.85">
-      <span class="mono" style="color:color-mix(in srgb,var(--color-text) 32%,transparent);margin-right:8px">${esc(r.t)}</span>
-      <span class="mono" style="color:${COLORI_LIVELLO[r.livello]};margin-right:8px">${esc(r.livello.toUpperCase().padEnd(7))}</span>
-      <span>${esc(r.msg)}</span></div>`).join('');
-
+function filtriLog(e) {
+  const conteggi = { tutti: e.righe.length, info: 0, warning: 0, error: 0 };
+  for (const r of e.righe) conteggi[r.livello] = (conteggi[r.livello] || 0) + 1;
   const filtro = (chiave, etichetta, colore) => `
     <label class="seg-opt${e.filtro === chiave ? ' on' : ''}">
       <input type="radio" name="livello" value="${chiave}" data-filtro-log ${e.filtro === chiave ? 'checked' : ''}>
       ${colore ? `<span style="width:7px;height:7px;border-radius:50%;background:${colore};display:inline-block;margin-right:5px"></span>` : ''}
       ${etichetta} <span class="mono" style="margin-left:5px;opacity:.6">${conteggi[chiave] || 0}</span></label>`;
+  return filtro('tutti', 'Tutti', '') + filtro('info', 'Info', 'var(--color-accent)')
+    + filtro('warning', 'Warning', 'var(--colore-avviso)') + filtro('error', 'Errori', 'var(--colore-errore)');
+}
+
+const LOG_VUOTO = '<div class="log-vuoto" style="padding:10px 12px;font-size:12px;color:color-mix(in srgb,var(--color-text) 40%,transparent)">nessuna riga per questo filtro</div>';
+
+SCHERMATE.log = function () {
+  const e = S.esecuzione;
+  const visibili = e.righe.filter((r) => rigaLogVisibile(r, e.filtro));
+  const ultimo = e.righe.length ? e.righe[e.righe.length - 1].seq : 0;
 
   return `
   ${intestazione('Log di esecuzione',
@@ -789,18 +810,13 @@ SCHERMATE.log = function () {
 
   <div style="display:flex;flex-direction:column;gap:8px">
     <div style="height:4px;border-radius:2px;background:color-mix(in srgb,var(--color-text) 10%,transparent);overflow:hidden">
-      <div style="height:100%;width:${avanzamento}%;background:var(--color-accent);transition:width .25s"></div>
+      <div id="log-barra" style="height:100%;width:${avanzamentoLog(e)}%;background:var(--color-accent);transition:width .25s"></div>
     </div>
-    <div style="max-height:180px;overflow-y:auto">${passi || '<p class="msub">i passi compaiono all\'avvio dell\'analisi</p>'}</div>
+    <div id="log-passi" style="max-height:180px;overflow-y:auto">${passiLog(e)}</div>
   </div>
 
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-    <div class="seg">
-      ${filtro('tutti', 'Tutti', '')}
-      ${filtro('info', 'Info', 'var(--color-accent)')}
-      ${filtro('warning', 'Warning', 'var(--colore-avviso)')}
-      ${filtro('error', 'Errori', 'var(--colore-errore)')}
-    </div>
+    <div class="seg" id="log-filtri">${filtriLog(e)}</div>
     <div style="margin-left:auto;display:flex;gap:6px">
       <button class="btn btn-secondary" data-azione="coda" style="padding:5px 10px;font-size:11.5px">
         <i class="ph ph-arrows-down-up"></i>${e.coda ? 'Segui la coda' : 'Coda libera'}</button>
@@ -808,10 +824,49 @@ SCHERMATE.log = function () {
     </div>
   </div>
 
-  <div id="log-righe" style="flex:1;min-height:0;overflow-y:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
-    ${righe || '<div style="padding:10px 12px;font-size:12px;color:color-mix(in srgb,var(--color-text) 40%,transparent)">nessuna riga per questo filtro</div>'}
+  <div id="log-righe" data-ultimo="${ultimo}" data-filtro="${esc(e.filtro)}" style="flex:1;min-height:0;overflow-y:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
+    ${visibili.map(rigaLog).join('') || LOG_VUOTO}
   </div>`;
 };
+
+/* OUTPUT: false se la schermata non e' allineabile e va ridisegnata per intero */
+function aggiornaLogIncrementale() {
+  const e = S.esecuzione;
+  const contenitore = el('log-righe');
+  if (!contenitore || contenitore.dataset.filtro !== e.filtro) return false;
+  const ultimo = Number(contenitore.dataset.ultimo || 0);
+  const coda = e.righe.length ? e.righe[e.righe.length - 1].seq : 0;
+  if (coda < ultimo) return false;     // log pulito nel frattempo
+
+  if (coda > ultimo) {
+    // le righe sono in ordine di seq: si parte dalla fine e ci si ferma alla
+    // prima gia' disegnata, senza scorrere tutto l'elenco
+    let inizio = e.righe.length;
+    while (inizio > 0 && e.righe[inizio - 1].seq > ultimo) inizio -= 1;
+    const nuove = e.righe.slice(inizio).filter((r) => rigaLogVisibile(r, e.filtro));
+    if (nuove.length) {
+      const vuoto = contenitore.querySelector('.log-vuoto');
+      if (vuoto) vuoto.remove();
+      contenitore.insertAdjacentHTML('beforeend', nuove.map(rigaLog).join(''));
+      while (contenitore.childElementCount > MAX_RIGHE_LOG) contenitore.firstElementChild.remove();
+    }
+    contenitore.dataset.ultimo = String(coda);
+  }
+
+  const barra = el('log-barra');
+  if (barra) barra.style.width = `${avanzamentoLog(e)}%`;
+  sostituisciSeCambiato(el('log-passi'), passiLog(e));
+  sostituisciSeCambiato(el('log-filtri'), filtriLog(e));
+  return true;
+}
+
+/* Riscrive un blocco solo se il contenuto e' diverso: l'elenco dei passi ha
+   una sua barra di scorrimento, che una riscrittura inutile riporterebbe su */
+function sostituisciSeCambiato(nodo, html) {
+  if (!nodo || nodo._html === html) return;
+  nodo.innerHTML = html;
+  nodo._html = html;
+}
 
 // ---------------------------------------------------------------------------
 // Schermata: Superamenti (rumore)
@@ -1289,8 +1344,8 @@ SCHERMATE.tracce = function () {
     <button class="btn ${i === arr.length - 1 ? 'btn-primary' : 'btn-secondary'}" data-ut-esegui="${script}" data-modo="${modo}"${inCorso ? ' disabled' : ''}>
       <i class="${icona}"></i>${nome}</button>`).join('');
 
-  const uscita = righe.map((r) => `
-    <div class="logline" style="border-left-color:${r.livello === 'info' ? 'transparent' : COLORI_LIVELLO[r.livello]};white-space:pre;font:11.5px/1.7 ui-monospace,Menlo,monospace${r.livello !== 'info' ? `;color:${COLORI_LIVELLO[r.livello]}` : ''}">${esc(r.msg)}</div>`).join('');
+  const uscita = righe.map(rigaUtility).join('');
+  const ultimo = righe.length ? righe[righe.length - 1].seq : 0;
 
   return `
   ${bandaMessaggio()}
@@ -1319,7 +1374,7 @@ SCHERMATE.tracce = function () {
         ${inCorso && u.inCorsoScript === script ? `<span class="mono" style="font-size:11px;color:var(--color-accent)">in esecuzione…</span>` : ''}
         <button class="btn btn-secondary" data-ut-pulisci="${script}" style="padding:4px 9px;font-size:11.5px"${righe.length ? '' : ' disabled'}><i class="ph ph-eraser"></i>Pulisci</button>
       </div>
-      <div id="ut-output" style="flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
+      <div id="ut-output" data-script="${script}" data-ultimo="${ultimo}" style="flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
         ${uscita || `<div style="padding:10px 12px;font-size:12px;color:${VAR_TENUE}">${script === 'pulizia'
           ? 'Con «Simula» si vede il report dei blocchi senza scrivere niente; con «Pulisci e salva» il file pulito va nella cartella di output.'
           : 'Qui compaiono le righe stampate dallo script.'}</div>`}
@@ -1474,16 +1529,31 @@ suClic('[data-ut-esegui]', async (nodo) => {
   disegna();
 });
 
-/* L'output della pulizia sono centinaia di righe: si ridisegna al massimo una
-   volta per fotogramma invece che a ogni riga. */
-let disegnoUtilityProgrammato = false;
-function disegnaUtilityPresto() {
-  if (disegnoUtilityProgrammato) return;
-  disegnoUtilityProgrammato = true;
-  requestAnimationFrame(() => {
-    disegnoUtilityProgrammato = false;
-    if (S.schermata === 'tracce') { disegna(); scorriOutputUtility(); }
-  });
+function rigaUtility(r) {
+  return `<div class="logline" style="border-left-color:${r.livello === 'info' ? 'transparent' : COLORI_LIVELLO[r.livello]};white-space:pre;font:11.5px/1.7 ui-monospace,Menlo,monospace${r.livello !== 'info' ? `;color:${COLORI_LIVELLO[r.livello]}` : ''}">${esc(r.msg)}</div>`;
+}
+
+/*
+ * L'output della pulizia sono centinaia di righe: durante l'esecuzione si
+ * accodano solo quelle nuove, come nel log (vedi aggiornaInCorsa).
+ * OUTPUT: false se la schermata va ridisegnata per intero.
+ */
+function aggiornaOutputUtility() {
+  const u = S.utility;
+  const contenitore = el('ut-output');
+  if (!u || !contenitore || contenitore.dataset.script !== u.scheda) return false;
+  const righe = u.output[u.scheda] || [];
+  const ultimo = Number(contenitore.dataset.ultimo || 0);
+  const coda = righe.length ? righe[righe.length - 1].seq : 0;
+  if (coda < ultimo) return false;
+  if (coda === ultimo) return true;
+  if (ultimo === 0) return false;     // c'e' ancora il testo d'aiuto: ridisegno
+  let inizio = righe.length;
+  while (inizio > 0 && righe[inizio - 1].seq > ultimo) inizio -= 1;
+  contenitore.insertAdjacentHTML('beforeend', righe.slice(inizio).map(rigaUtility).join(''));
+  while (contenitore.childElementCount > MAX_RIGHE_UTILITY) contenitore.firstElementChild.remove();
+  contenitore.dataset.ultimo = String(coda);
+  return true;
 }
 
 function scorriOutputUtility() {
@@ -1507,11 +1577,11 @@ function riceviEventoUtility(evento) {
   }
   if (evento.fase === 'log') {
     const righe = u.output[script] || (u.output[script] = []);
-    righe.push({ livello: evento.livello || 'info', msg: evento.msg });
+    u.seq = (u.seq || 0) + 1;
+    righe.push({ seq: u.seq, livello: evento.livello || 'info', msg: evento.msg });
     if (righe.length > MAX_RIGHE_UTILITY) righe.splice(0, righe.length - MAX_RIGHE_UTILITY);
     aggiungiRiga(evento.livello, `${nome} · ${evento.msg}`);
-    disegnaUtilityPresto();
-    return false;
+    return false;     // il chiamante accoda a fotogrammi
   }
   if (evento.fase === 'fine') {
     u.inCorso = false;
@@ -2294,7 +2364,8 @@ async function avvia(ignoraTempi) {
 
 function aggiungiRiga(livello, msg) {
   const righe = S.esecuzione.righe;
-  righe.push({ t: ora(), livello: livello || 'info', msg });
+  S.esecuzione.seq += 1;
+  righe.push({ seq: S.esecuzione.seq, t: ora(), livello: livello || 'info', msg });
   // il log di una lettura misure puo' essere lungo: si tiene la coda
   if (righe.length > MAX_RIGHE_LOG) righe.splice(0, righe.length - MAX_RIGHE_LOG);
 }
@@ -2303,6 +2374,39 @@ function scorriInFondo() {
   if (!S.esecuzione.coda) return;
   const contenitore = el('log-righe');
   if (contenitore) contenitore.scrollTop = contenitore.scrollHeight;
+}
+
+/*
+ * Aggiornamento durante l'esecuzione: al massimo una volta per fotogramma, e
+ * solo delle parti che cambiano. requestAnimationFrame non scatta se la vista
+ * non ridipinge (finestra coperta o ridotta): il setTimeout fa da riserva,
+ * e dei due vale il primo che arriva.
+ */
+let aggiornamentoProgrammato = false;
+
+function aggiornaPresto() {
+  if (aggiornamentoProgrammato) return;
+  aggiornamentoProgrammato = true;
+  const esegui = () => {
+    if (!aggiornamentoProgrammato) return;
+    aggiornamentoProgrammato = false;
+    aggiornaInCorsa();
+  };
+  requestAnimationFrame(esegui);
+  setTimeout(esegui, 100);
+}
+
+function aggiornaInCorsa() {
+  if (S.schermata === 'log') {
+    if (!aggiornaLogIncrementale()) { disegna(); }
+    scorriInFondo();
+  } else if (S.schermata === 'tracce') {
+    if (!aggiornaOutputUtility()) { disegna(); }
+    scorriOutputUtility();
+  }
+  el('stato-titolo').textContent = statoTitolo();
+  disegnaSidebar();
+  aggiornaSpia();
 }
 
 async function riceviEvento(evento) {
@@ -2331,12 +2435,15 @@ async function riceviEvento(evento) {
         aggiungiRiga('error', `✕ ${evento.nome}: ${evento.msg || ''}`);
       }
       if (evento.stato === 'saltato') aggiungiRiga('warning', `− ${evento.nome} saltato`);
-      break;
+      aggiornaPresto();
+      return;
     }
 
     case 'log':
+      // l'evento piu' frequente: niente ridisegno completo, solo le righe nuove
       aggiungiRiga(evento.livello, evento.msg);
-      break;
+      aggiornaPresto();
+      return;
 
     case 'relazione':
       if (evento.fase === 'fine') {
@@ -2364,8 +2471,8 @@ async function riceviEvento(evento) {
       break;
 
     case 'utility':
-      // le righe dell'output arrivano a centinaia: si ridisegnano a fotogrammi
-      if (!riceviEventoUtility(evento)) return;
+      // le righe dell'output arrivano a centinaia: si accodano a fotogrammi
+      if (!riceviEventoUtility(evento)) { aggiornaPresto(); return; }
       break;
 
     case 'finestra':
@@ -2397,6 +2504,7 @@ async function riceviEvento(evento) {
   }
   disegna();
   scorriInFondo();
+  scorriOutputUtility();
 }
 
 // ---------------------------------------------------------------------------

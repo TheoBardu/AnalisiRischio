@@ -8,8 +8,10 @@ un modulo chiamato 'config', con contenuti diversi, quindi non possono
 convivere nello stesso interprete. Qui si lancia quel processo, si traducono le
 righe JSON che scrive in eventi per l'interfaccia e si raccoglie l'esito.
 
-A differenza di core/esecuzione.py la chiamata e' sincrona: la scrittura di un
-documento dura pochi secondi e il ponte con la pagina e' gia' sincrono.
+La chiamata e' sincrona (la si fa partire da un thread del ponte), ma l'output
+del runner si legge riga per riga mentre arriva, come in core/esecuzione.py:
+cosi' il log della pagina segue la scrittura in tempo reale invece di
+ricevere tutto alla fine.
 """
 
 import json
@@ -42,26 +44,50 @@ def genera(cfg, su_evento=None):
 
     percorso_cfg = _scrivi_configurazione(cfg)
     try:
-        processo = subprocess.run(
+        processo = subprocess.Popen(
             [sys.executable, '-u', RUNNER, percorso_cfg],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             cwd=CARTELLA_PROGETTO, env=ambiente,
-            text=True, encoding='utf-8', errors='replace')
+            text=True, encoding='utf-8', errors='replace', bufsize=1)
     except OSError as errore:
+        _rimuovi(percorso_cfg)
         return {'ok': False, 'documento': '', 'log': [],
                 'messaggio': f'Avvio del generatore non riuscito: {errore}'}
+
+    try:
+        # le righe si consumano man mano che il runner le scrive
+        esito = _raccogli(processo.stdout, ramo, su_evento)
     finally:
-        try:
-            os.remove(percorso_cfg)
-        except OSError:
-            pass
+        processo.stdout.close()
+        codice = processo.wait()
+        _rimuovi(percorso_cfg)
 
-    return _raccogli(processo, ramo, su_evento)
+    if esito['ok'] is None:
+        esito['ok'] = codice == 0
+        esito['messaggio'] = _messaggio(esito['ok'], esito['documento'], esito['messaggio'])
+    return esito
 
 
-def _raccogli(processo, ramo, su_evento):
+def _rimuovi(percorso):
+    try:
+        os.remove(percorso)
+    except OSError:
+        pass
+
+
+def _messaggio(ok, documento, ultimo_errore):
+    if ok:
+        return f'documento scritto in {documento}' if documento else 'documento scritto'
+    return ultimo_errore or 'scrittura non riuscita'
+
+
+def _raccogli(righe, ramo, su_evento):
     """
-    Righe di stdout del runner -> esito e registro.
+    Righe di stdout del runner -> esito e registro, inoltrando ogni evento
+    appena la riga arriva.
+
+    OUTPUT: {'ok', 'documento', 'messaggio', 'log'}; 'ok' e' None se il runner
+            non ha scritto l'evento di fine (lo decide allora il codice d'uscita).
 
     Gli eventi 'avvio' e 'passo' non vengono inoltrati come sono: la schermata
     del log li userebbe per ridisegnare l'elenco dei passi dell'analisi, che qui
@@ -77,7 +103,7 @@ def _raccogli(processo, ramo, su_evento):
         if su_evento is not None:
             su_evento(evento)
 
-    for riga in processo.stdout.splitlines():
+    for riga in righe:
         riga = riga.strip()
         if not riga:
             continue
@@ -103,12 +129,9 @@ def _raccogli(processo, ramo, su_evento):
                 ultimo_errore = evento.get('msg', '')
             inoltra(evento)
 
-    if ok is None:
-        ok = processo.returncode == 0
-    if ok:
-        messaggio = f'documento scritto in {documento}' if documento else 'documento scritto'
-    else:
-        messaggio = ultimo_errore or 'scrittura non riuscita'
+    # con ok None il messaggio provvisorio e' l'ultimo errore: genera() lo
+    # completa quando conosce il codice d'uscita
+    messaggio = ultimo_errore if ok is None else _messaggio(ok, documento, ultimo_errore)
     return {'ok': ok, 'documento': documento, 'messaggio': messaggio,
             'log': registro}
 
