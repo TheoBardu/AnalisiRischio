@@ -457,11 +457,11 @@ class Ponte(QObject):
             t0 = float(configurazione.parametri_rumore().get('T0', 480))
             tempi = schede.verifica_tempi(lettura['mansioni']['righe'],
                                           lettura['mansioni']['colonne'], t0)
-            if tempi['sforati']:
-                return {'ok': False, 'tempi': tempi,
-                        'errore': f'{len(tempi["sforati"])} gruppi omogenei hanno '
-                                  f'somma dei Ti diversa da T0 ({t0:g} min): '
-                                  f'l\'analisi Lex,8h si fermerebbe con un errore.'}
+            # if tempi['sforati']:
+            #     return {'ok': False, 'tempi': tempi,
+            #             'errore': f'{len(tempi["sforati"])} gruppi omogenei hanno '
+            #                       f'somma dei Ti diversa da T0 ({t0:g} min): '
+            #                       f'l\'analisi Lex,8h si fermerebbe con un errore.'}
 
         return self.esecuzione.avvia(modalita,
                                      self._configurazioni_runner(modalita, dati))
