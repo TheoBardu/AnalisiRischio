@@ -61,6 +61,7 @@ const S = {
   medieSporche: false,
   spettri: null,            // {cartella, misure: [{id, descrizione, grom, png}], avvisi}
   spettriPiatti: false,
+  scorrimento: {},          // vista -> {contenitore: {top, left}}, vedi salvaScorrimento
   utility: null,            // schermata Tracce: impostazioni, file, output degli script
   spettriInCorso: false,
   cartellaSpettri: '',
@@ -371,8 +372,119 @@ function disegna() {
   el('stato-titolo').textContent = statoTitolo();
   disegnaSidebar();
   const disegnaSchermata = SCHERMATE[S.schermata] || SCHERMATE.cartelle;
+  // la schermata si riscrive da zero: i contenitori che scorrono rinascono
+  // in cima, quindi la posizione si prende prima e si rimette dopo
+  salvaScorrimento(vistaDisegnata);
   el('main').innerHTML = disegnaSchermata();
+  vistaDisegnata = chiaveScorrimento();
+  ripristinaScorrimento(vistaDisegnata);
   aggiornaSpia();
+}
+
+// ---------------------------------------------------------------------------
+// Posizione di scorrimento
+// ---------------------------------------------------------------------------
+
+/*
+ * .main non scorre: scorrono i contenitori interni (tabelle, colonne, log),
+ * che disegna() ricrea a ogni giro. Per ogni vista - la schermata piu' la
+ * linguetta interna, se c'e' - si ricorda dove era ciascun contenitore, cosi'
+ * tornando su una schermata, o ridisegnandola dopo una modifica, si resta dove
+ * si era. Le posizioni vivono in memoria e si azzerano aprendo un'altra cartella.
+ */
+let vistaDisegnata = '';
+const SELETTORE_SCORREVOLI = '[style*="overflow"], .scroll-tab';
+
+function chiaveScorrimento() {
+  switch (S.schermata) {
+    case 'attrezzature': return `attrezzature/${S.schedaAttrezzature || 'costruttori'}`;
+    case 'relazione': return `relazione/${S.relazione.scheda}`;
+    case 'tracce': return `tracce/${(S.utility && S.utility.scheda) || 'pulizia'}`;
+    case 'superamenti': {
+      const vista = S.vistaSuperamenti || 'sinottico';
+      return vista === 'dettaglio' ? `superamenti/dettaglio/${S.gruppoScelto || ''}` : `superamenti/${vista}`;
+    }
+    default: return S.schermata;
+  }
+}
+
+/*
+ * Contenitori che scorrono, in ordine di documento, ciascuno con una chiave
+ * stabile: l'id se ce l'ha, altrimenti il suo posto fra i soli contenitori
+ * scorrevoli senza id. Contare solo questi, e non tutti i fratelli, rende la
+ * chiave indifferente a cio' che compare e sparisce intorno (la banda dei
+ * messaggi, gli avvisi).
+ * OUTPUT: lista di [chiave, nodo]
+ */
+function contenitoriScorrevoli(radice) {
+  let ordine = 0;
+  return [...radice.querySelectorAll(SELETTORE_SCORREVOLI)]
+    .filter((n) => {
+      const stile = getComputedStyle(n);
+      return /auto|scroll/.test(stile.overflowY + stile.overflowX);
+    })
+    .map((n) => [n.id ? `#${n.id}` : `n${ordine++}`, n]);
+}
+
+function salvaScorrimento(chiave) {
+  const radice = el('main');
+  if (!chiave || !radice) return;
+  // si aggiornano solo i contenitori presenti: un disegno intermedio
+  // («caricamento…») non deve cancellare le posizioni ricordate
+  const posizioni = S.scorrimento[chiave] || (S.scorrimento[chiave] = {});
+  for (const [voce, nodo] of contenitoriScorrevoli(radice)) {
+    posizioni[voce] = { top: nodo.scrollTop, left: nodo.scrollLeft };
+  }
+}
+
+function ripristinaScorrimento(chiave) {
+  const radice = el('main');
+  const posizioni = S.scorrimento[chiave];
+  inAttesaScorrimento = null;
+  if (posizioni && radice) {
+    const mancanti = {};
+    for (const [voce, nodo] of contenitoriScorrevoli(radice)) {
+      const p = posizioni[voce];
+      if (!p) continue;
+      nodo.scrollTop = p.top;
+      nodo.scrollLeft = p.left;
+      // contenuto ancora corto (immagini non caricate): si riprova dopo
+      if (Math.abs(nodo.scrollTop - p.top) > 1 || Math.abs(nodo.scrollLeft - p.left) > 1) {
+        mancanti[voce] = p;
+      }
+    }
+    if (Object.keys(mancanti).length) inAttesaScorrimento = { chiave, posizioni: mancanti };
+  }
+  // con «Segui la coda» il log sta in fondo, come durante l'esecuzione
+  if (S.schermata === 'log') scorriInFondo();
+}
+
+/*
+ * Posizioni non ancora raggiungibili, perche' il contenuto non e' alla sua
+ * altezza finale: gli Spettri sono PNG che arrivano dopo il disegno. Si
+ * riprova a ogni immagine caricata, finche' l'utente non scorre da se'.
+ */
+let inAttesaScorrimento = null;
+
+document.addEventListener('load', (evento) => {
+  const attesa = inAttesaScorrimento;
+  const radice = el('main');
+  if (!attesa || evento.target.tagName !== 'IMG' || !radice || !radice.contains(evento.target)) return;
+  if (attesa.chiave !== vistaDisegnata) { inAttesaScorrimento = null; return; }
+  for (const [voce, nodo] of contenitoriScorrevoli(radice)) {
+    const p = attesa.posizioni[voce];
+    if (!p) continue;
+    nodo.scrollTop = p.top;
+    nodo.scrollLeft = p.left;
+    if (Math.abs(nodo.scrollTop - p.top) <= 1 && Math.abs(nodo.scrollLeft - p.left) <= 1) {
+      delete attesa.posizioni[voce];
+    }
+  }
+  if (!Object.keys(attesa.posizioni).length) inAttesaScorrimento = null;
+}, true);
+
+for (const tipo of ['wheel', 'keydown', 'mousedown', 'touchstart']) {
+  document.addEventListener(tipo, () => { inAttesaScorrimento = null; }, { capture: true, passive: true });
 }
 
 function intestazione(titolo, sottotitolo, destra) {
@@ -2083,6 +2195,9 @@ async function scansiona() {
     S.relazione.campi = esito.dati_relazione || {};
     // i file proposti dalle utility delle tracce dipendono dalla cartella
     S.utility = null;
+    // altri contenuti: le posizioni di scorrimento non valgono piu'
+    S.scorrimento = {};
+    vistaDisegnata = '';
     await ricaricaTutto();
     messaggio(`Cartella aperta: ${nomeBase(esito.root)} · modalita' ${S.modalita}`, 'ok');
   } else {
