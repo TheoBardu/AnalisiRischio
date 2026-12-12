@@ -8,6 +8,7 @@ la variabile d'ambiente ANALISIRISCHIO_HOME):
     config.json                 percorsi dei backend, modelli, ultima root aperta
     parametri_rumore.json       costanti di calcolo VRR
     parametri_vibrazioni.json   costanti di calcolo VRV
+    parametri_utility_rumore.json  impostazioni delle utility delle tracce
     progetti_recenti.json       elenco delle ultime root aperte
 
 I dati della relazione Word non stanno qui: sono dati dell'azienda, non
@@ -25,6 +26,7 @@ NOME_CARTELLA = '.analisirischio'
 CONFIG = 'config.json'
 PARAMETRI_RUMORE = 'parametri_rumore.json'
 PARAMETRI_VIBRAZIONI = 'parametri_vibrazioni.json'
+PARAMETRI_UTILITY_RUMORE = 'parametri_utility_rumore.json'
 PROGETTI_RECENTI = 'progetti_recenti.json'
 
 MAX_PROGETTI_RECENTI = 12

@@ -17,7 +17,8 @@ CARTELLA_PROGETTO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, CARTELLA_PROGETTO)
 
 from core import (configurazione, input_vibrazioni, progetto,  # noqa: E402
-                  risultati_rumore, risultati_vibrazioni, schede)
+                  risultati_rumore, risultati_vibrazioni, schede,
+                  utility_rumore)
 from relazione import contesto as contesto_relazione           # noqa: E402
 from relazione import generatore                               # noqa: E402
 from runner import passi as elenco_passi                       # noqa: E402
@@ -132,6 +133,18 @@ def main():
             'cartelle_frontespizi': cartelle_frontespizi,
         },
         'salva_parametri': {'ok': True},
+        'utility_stato': {
+            'impostazioni': utility_rumore.impostazioni(),
+            'predefinite': utility_rumore.impostazioni_predefinite(),
+            'percorsi': utility_rumore.percorsi_predefiniti(scansione),
+            'nomi': utility_rumore.NOMI_SCRIPT, 'file': utility_rumore.FILE_SCRIPT,
+            'in_corso': False,
+        },
+        'salva_parametri_utility': {'ok': True},
+        # le utility non girano nell'anteprima
+        'utility_verifica': {'ok': False, 'errori': ['anteprima: i controlli non sono attivi'],
+                             'avvisi': [], 'duplicati': []},
+        'utility_avvia': {'ok': False, 'errore': 'anteprima: le utility non sono attive'},
         # nell'anteprima il ponte e' finto: la scrittura non parte davvero
         'relazione_genera': {'ok': False,
                              'messaggio': 'anteprima: la scrittura non e\' attiva'},

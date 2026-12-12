@@ -34,7 +34,8 @@ CARTELLA_PROGETTO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, CARTELLA_PROGETTO)
 
 from core import (configurazione, esecuzione, input_vibrazioni, progetto,
-                  risultati_rumore, risultati_vibrazioni, schede, spettri)
+                  risultati_rumore, risultati_vibrazioni, schede, spettri,
+                  utility_rumore)
 from relazione import contesto as contesto_relazione
 from relazione import generatore
 from runner import passi as elenco_passi
@@ -81,6 +82,8 @@ class Ponte(QObject):
         # anche la lettura degli spettri dura secondi: se girasse nella slot
         # bloccherebbe il ciclo di Qt e la pagina resterebbe congelata
         self.spettri_in_corso = False
+        # utility delle tracce (pulizia, misure integrative): una alla volta
+        self.utility_in_corso = False
 
     # ------------------------------------------------------------------
     def _inoltra_evento(self, evento):
@@ -182,6 +185,8 @@ class Ponte(QObject):
     FILTRI_FILE = {
         'xlsx': 'Fogli di calcolo (*.xlsx *.xls)',
         'immagini': 'Immagini (*.png *.jpg *.jpeg *.gif *.bmp *.tif *.tiff)',
+        'tracce': 'Tracce fonometriche (*.csv *.xlsx *.xlsm)',
+        'csv': 'File CSV (*.csv)',
     }
 
     FILTRI_SALVATAGGIO = {'pdf': 'Documenti PDF (*.pdf)'}
@@ -385,6 +390,90 @@ class Ponte(QObject):
             return spettri.esporta_pdf(self._spettri['misure'], percorso, per_gruppo)
 
         return self._avvia_spettri(lavoro, 'pdf')
+
+    # ---- utility delle tracce (rumore) -------------------------------
+    # Pulizia di una traccia e misure integrative: le tre utility di
+    # VRR/utility, lanciate da runner/runner_utility.py senza modificarle.
+
+    def _azione_utility_stato(self, _):
+        """Impostazioni salvate, file proposti per la cartella aperta, nomi."""
+        return {
+            'impostazioni': utility_rumore.impostazioni(),
+            'predefinite': utility_rumore.impostazioni_predefinite(),
+            'percorsi': utility_rumore.percorsi_predefiniti(self.scansione),
+            'nomi': utility_rumore.NOMI_SCRIPT,
+            'file': utility_rumore.FILE_SCRIPT,
+            'in_corso': self.utility_in_corso,
+        }
+
+    def _azione_salva_parametri_utility(self, dati):
+        return {'ok': True,
+                'impostazioni': utility_rumore.salva_impostazioni(dati.get('impostazioni', {}))}
+
+    def _azione_utility_verifica(self, dati):
+        return utility_rumore.verifica(dati.get('script', ''),
+                                       dati.get('impostazioni') or utility_rumore.impostazioni(),
+                                       dati.get('percorsi', {}))
+
+    def _azione_utility_avvia(self, dati):
+        """
+        Lancia una utility in un thread: l'output arriva sul canale degli
+        eventi ('utility', fase 'log'), l'esito con la fase 'fine'.
+
+        Si riparte sempre dai controlli: se c'e' un errore non si lancia. Gli
+        ID gia' presenti in averaged_data.csv fermano il lancio finche' la
+        pagina non conferma con 'conferma_duplicati'.
+        """
+        chiave = dati.get('script', '')
+        simulazione = bool(dati.get('simulazione'))
+        if self.utility_in_corso:
+            return {'ok': False, 'errore': 'Un\'utility e\' gia\' in corso.'}
+        if self.esecuzione.in_corso:
+            return {'ok': False, 'errore': 'Attendi la fine dell\'analisi in corso.'}
+
+        imp = dati.get('impostazioni') or utility_rumore.impostazioni()
+        controllo = utility_rumore.verifica(chiave, imp, dati.get('percorsi', {}))
+        if not controllo['ok']:
+            return dict(controllo, ok=False, errore=controllo['errori'][0])
+        if controllo['duplicati'] and not dati.get('conferma_duplicati'):
+            return dict(controllo, ok=False, da_confermare=True,
+                        errore=controllo['avvisi'][-1])
+
+        valori = controllo['valori']
+        copia = ''
+        if chiave == 'integrative_csv':
+            copia = utility_rumore.copia_sicurezza_medie(valori['CSV_data_FILE'])
+
+        self.utility_in_corso = True
+        threading.Thread(target=self._esegui_utility,
+                         args=(chiave, valori, simulazione, copia),
+                         daemon=True).start()
+        return {'ok': True, 'avviata': True, 'avvisi': controllo['avvisi']}
+
+    def _esegui_utility(self, chiave, valori, simulazione, copia):
+        """Corpo del thread: inoltra l'output e chiude con l'esito."""
+        def su_evento(evento):
+            self._inoltra_evento({'tipo': 'utility', 'fase': 'log', 'script': chiave,
+                                  'livello': evento.get('livello', 'info'),
+                                  'msg': evento.get('msg', '')})
+
+        esito = {'ok': False, 'messaggio': '', 'durata': 0}
+        try:
+            self._inoltra_evento({'tipo': 'utility', 'fase': 'inizio', 'script': chiave,
+                                  'simulazione': simulazione})
+            if copia:
+                su_evento({'msg': f'Copia di sicurezza: {copia}'})
+            esito = utility_rumore.esegui(
+                chiave, configurazione.config().get('percorso_vrr', ''), valori,
+                simulazione=simulazione, su_evento=su_evento)
+        except Exception as errore:
+            traceback.print_exc()
+            esito = {'ok': False, 'messaggio': f'{type(errore).__name__}: {errore}',
+                     'durata': 0}
+        finally:
+            self.utility_in_corso = False
+        self._inoltra_evento(dict(esito, tipo='utility', fase='fine', script=chiave,
+                                  simulazione=simulazione))
 
     # ---- vibrazioni ---------------------------------------------------
     def _azione_risultati_vibrazioni(self, _):

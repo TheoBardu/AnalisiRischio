@@ -58,6 +58,9 @@ usa allo stesso modo.
   rumore e una per le vibrazioni; tabella DPI, tabella dei gruppi omogenei e
   tabella A(8) precompilate dai risultati. Si genera solo il rumore, solo le
   vibrazioni o tutte e due.
+- **Sistema le tracce e integra le misure**: dalla schermata *Tracce e
+  integrative* si impostano e si lanciano le tre utility di VRR per la pulizia
+  di una traccia e per le misure integrative (vedi sotto).
 - **Tema chiaro o scuro**: un interruttore in fondo alla barra laterale, la
   scelta viene ricordata.
 
@@ -73,6 +76,7 @@ core/
   risultati_rumore.py       VR8h_riepilogo/_totale + averaged_data.csv
   risultati_vibrazioni.py   log/riepilogo_vibrazioni.json, con ripiego su VR_VIB.xlsx
   esecuzione.py             avvio dei runner, eventi, interruzione
+  utility_rumore.py         impostazioni, controlli e lancio delle utility delle tracce
   backend.py                caricamento dei moduli di VRR e VRV
 runner/
   passi.py                  elenco dei passi delle due pipeline
@@ -80,6 +84,7 @@ runner/
   runner_rumore.py          pipeline VRR
   runner_vibrazioni.py      pipeline VRV
   runner_relazione.py       scrittura .docx con i write_docx dei backend
+  runner_utility.py         utility di VRR/utility per tracce e misure integrative
 relazione/
   contesto.py               campi e contesto per i modelli .docx
   generatore.py             avvio del runner della relazione e raccolta esiti
@@ -101,6 +106,7 @@ Tutto in **una sola directory**, `~/.analisirischio`
 | `config.json` | percorsi di VRR e VRV, modelli e frontespizi .docx, logo, tema, ultima root aperta |
 | `parametri_rumore.json` | `T0`, `u2m`, `u_pos`, versione firmware, limite Lex,8h |
 | `parametri_vibrazioni.json` | `C_P_HAV`, `C_P_WBV`, `C_S`, soglie, decimali, export PDF |
+| `parametri_utility_rumore.json` | impostazioni delle utility delle tracce: blocchi, soglie, fogli, colonne, gruppi |
 | `progetti_recenti.json` | ultime cartelle aperte |
 
 I dati della relazione Word non stanno qui: sono dati dell'azienda, non
@@ -135,6 +141,40 @@ VRV azzera gli handler del logger.
 I runner ripetono la stessa sequenza chiamando le funzioni pubbliche con
 percorsi espliciti, cosi' i parametri arrivano dall'interfaccia e i due
 backend restano intatti.
+
+## Tracce e misure integrative
+
+La schermata *Tracce e integrative* (ramo rumore, disponibile appena aperta la
+cartella) mette in un modulo gli input di tre utility di `VRR/utility`, che
+prima si usavano modificando le costanti in testa al file:
+
+| linguetta | script | cosa fa |
+|---|---|---|
+| Pulizia traccia | `pulizia_traccia_fonometrica.py` | toglie i blocchi con LAeq anomalo da una traccia .csv/.xlsx e salva la copia pulita |
+| Integrative → averaged_data.csv | `gestore_tracce_integrative.py` | aggiunge in coda ad `averaged_data.csv` le misure del foglio integrativo |
+| Integrative → Rilievi fonometrici | `inserisci_misure_integrative.py` | copia le misure integrative in `Rilievi_Fonometrici.xlsx`, per ID |
+
+Gli script non vengono modificati e la loro logica non cambia:
+`runner/runner_utility.py` li carica in un processo separato, ne sovrascrive le
+costanti con i valori del modulo (solo quelle previste, un nome sconosciuto e'
+un errore) e ne chiama `main()`. Per la pulizia c'e' anche **Simula**, che usa le
+funzioni dello script (lettura, selezione dei blocchi, report) senza salvare.
+
+- Le **impostazioni** (blocchi, durata minima, ΔD, modalita', fogli, colonne,
+  gruppi) sono dell'installazione e vanno in `parametri_utility_rumore.json`;
+  i default sono quelli scritti negli script, letti dal sorgente senza
+  eseguirlo. *Valori dello script* li ripristina.
+- I **file** li propone la cartella aperta: `misure/data/averaged_data.csv`,
+  `output/Rilievi_Fonometrici.xlsx`, la scheda dei gruppi come foglio
+  integrativo; restano per la sessione.
+- Le **colonne** si scrivono con le lettere di Excel. Il foglio integrativo si
+  descrive una volta sola: `gestore_tracce_integrative` conta le colonne da 0,
+  `inserisci_misure_integrative` da 1, e la conversione la fa
+  `core/utility_rumore.py`.
+- **Controlla** verifica file e fogli prima del lancio. Gli ID del foglio
+  integrativo gia' presenti in `averaged_data.csv` vanno confermati, perche' lo
+  script aggiunge sempre in coda e li duplicherebbe; prima della prima aggiunta
+  si fa `averaged_data.csv.bak`.
 
 ## Relazione .docx
 

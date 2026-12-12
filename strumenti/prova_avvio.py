@@ -25,7 +25,7 @@ import app as applicazione                                       # noqa: E402
 from core import configurazione                                  # noqa: E402
 
 SCHERMATE = ['cartelle', 'schede', 'log', 'superamenti', 'misure',
-             'attrezzature', 'esposizioni', 'relazione']
+             'spettri', 'tracce', 'attrezzature', 'esposizioni', 'relazione']
 
 
 def main():

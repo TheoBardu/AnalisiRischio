@@ -61,6 +61,7 @@ const S = {
   medieSporche: false,
   spettri: null,            // {cartella, misure: [{id, descrizione, grom, png}], avvisi}
   spettriPiatti: false,
+  utility: null,            // schermata Tracce: impostazioni, file, output degli script
   spettriInCorso: false,
   cartellaSpettri: '',
   pdfSpettri: '',
@@ -153,6 +154,7 @@ const DURATA_MINIMA_SPIA = 400;   // ms: sotto, le chiamate brevi lampeggerebber
 function spiaOccupata() {
   return S.spia.attive > 0 || S.esecuzione.inCorso
     || S.relazione.inCorso || S.spettriInCorso
+    || !!(S.utility && S.utility.inCorso)
     || Date.now() < S.spia.finoA;
 }
 
@@ -253,6 +255,7 @@ const VOCI = {
   superamenti: { icona: 'ph ph-warning-diamond', nome: 'Superamenti', ramo: 'rumore' },
   misure: { icona: 'ph ph-table', nome: 'Misure singole', ramo: 'rumore' },
   spettri: { icona: 'ph ph-wave-sine', nome: 'Spettri', ramo: 'rumore', primaDellAnalisi: true },
+  tracce: { icona: 'ph ph-scissors', nome: 'Tracce e integrative', ramo: 'rumore', primaDellAnalisi: true },
   attrezzature: { icona: 'ph ph-target', nome: 'Attrezzature HAV/WBV', ramo: 'vibrazioni' },
   esposizioni: { icona: 'ph ph-warning-diamond', nome: 'Esposizioni A(8)', ramo: 'vibrazioni' },
   relazione: { icona: 'ph ph-file-doc', nome: 'Relazione Word', sempre: true },
@@ -395,6 +398,7 @@ async function vai(schermata) {
   if (schermata === 'superamenti' && !S.risultatiRumore) await caricaRisultatiRumore();
   if (schermata === 'misure' && !S.misure) await caricaMisure();
   if (schermata === 'spettri' && !S.cartellaSpettri) await statoSpettri();
+  if (schermata === 'tracce' && !S.utility) await caricaUtility();
   if (schermata === 'attrezzature' && !S.attrezzature) await caricaAttrezzature();
   if (schermata === 'esposizioni' && !S.risultatiVibrazioni) await caricaRisultatiVibrazioni();
   if (schermata === 'relazione' && !S.relazione.dati) await caricaRelazione();
@@ -1088,6 +1092,445 @@ SCHERMATE.spettri = function () {
 };
 
 // ---------------------------------------------------------------------------
+// Schermata: Tracce e misure integrative (rumore)
+// ---------------------------------------------------------------------------
+
+/*
+ * Le tre utility di VRR/utility con i loro input in un modulo:
+ *   pulizia             pulizia_traccia_fonometrica.py
+ *   integrative_csv     gestore_tracce_integrative.py
+ *   integrative_rilievi inserisci_misure_integrative.py
+ *
+ * Gli script non si toccano: Python ne sovrascrive le costanti e ne chiama
+ * main() in un processo separato (runner/runner_utility.py). Le impostazioni
+ * (blocchi, soglie, fogli, colonne) si salvano a ogni modifica in
+ * ~/.analisirischio; i file da usare li propone la cartella aperta e restano
+ * per la sessione. Le colonne si scrivono con le lettere di Excel: la
+ * conversione negli indici di ciascuno script la fa Python.
+ */
+
+const MAX_RIGHE_UTILITY = 3000;
+
+function campoUtility(etichetta, attributo, valore, o) {
+  const opz = o || {};
+  return `<div class="field" style="${opz.stile || 'flex:1'}"><label>${etichetta}</label>
+    <input class="input${opz.mono === false ? '' : ' mono'}" style="font-size:12.5px" ${attributo}
+      ${opz.num ? 'data-num' : ''} value="${esc(valore)}"${opz.segnaposto ? ` placeholder="${esc(opz.segnaposto)}"` : ''}></div>`;
+}
+
+/* un campo con il percorso e il pulsante del dialogo di sistema */
+function percorsoUtility(etichetta, campo, valore, dialogo, filtro) {
+  return `<div style="display:flex;gap:8px;align-items:flex-end">
+    ${campoUtility(etichetta, `data-ut-campo="${campo}"`, valore, { stile: 'flex:1;min-width:0' })}
+    <button class="btn btn-secondary" data-ut-sfoglia="${campo}" data-dialogo="${dialogo}"
+      data-filtro="${filtro || ''}"><i class="ph ph-folder-open"></i>Sfoglia…</button></div>`;
+}
+
+function spuntaUtility(etichetta, campo, valore) {
+  return `<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:4px 0">
+    <input type="checkbox" data-ut-campo="${campo}"${valore ? ' checked' : ''}>${etichetta}</label>`;
+}
+
+function notaUtility(testo) {
+  return `<p style="margin:0;font-size:11px;color:${VAR_TENUE}">${testo}</p>`;
+}
+
+/* Foglio delle misure integrative: lo leggono due script, lo si descrive una volta */
+function foglioIntegrativo(u) {
+  const f = u.impostazioni.foglio;
+  const gruppi = f.gruppi || [];
+  const righe = gruppi.map((g, i) => `
+    <tr><td class="mono" style="opacity:.55;padding:4px 8px">${i + 1}</td>
+      ${['tempo', 'laeq', 'lceq', 'picco_c'].map((c) => `<td><input class="cella-edit" style="width:54px"
+        data-ut-gruppo="${i}.${c}" value="${esc(g[c])}"></td>`).join('')}
+      <td><button class="btn-icona" data-ut-togli-gruppo="${i}" title="Togli il gruppo"><i class="ph ph-trash"></i></button></td></tr>`).join('');
+
+  return `
+    <p class="sec">Foglio delle misure integrative</p>
+    ${percorsoUtility('File Excel', 'perc:file_integrativo', u.percorsi.file_integrativo, 'file', 'xlsx')}
+    <div style="display:flex;gap:8px">
+      ${campoUtility('Nome del foglio', 'data-ut-campo="imp:foglio.foglio"', f.foglio, { stile: 'flex:2', mono: false })}
+      ${campoUtility('Colonna ID', 'data-ut-campo="imp:foglio.colonna_id"', f.colonna_id)}
+      ${campoUtility('Colonna descrizione', 'data-ut-campo="imp:foglio.colonna_descrizione"', f.colonna_descrizione)}
+    </div>
+    ${/\s$/.test(f.foglio || '') ? notaUtility('Il nome del foglio termina con uno spazio: va lasciato, fa parte del nome.') : ''}
+    <div style="display:flex;align-items:center;gap:8px">
+      <span style="font-size:12px;flex:1">Gruppi di misura (colonne tempo · LAeq · LCeq · Picco C)</span>
+      <button class="btn btn-secondary" data-ut-aggiungi-gruppo style="padding:4px 9px;font-size:11.5px"${gruppi.length >= 6 ? ' disabled' : ''}>
+        <i class="ph ph-plus"></i>Aggiungi gruppo</button>
+    </div>
+    <div class="scroll-tab" style="flex:none"><table>
+      <thead><tr><th>#</th><th>Tempo</th><th>LAeq</th><th>LCeq</th><th>Picco C</th><th></th></tr></thead>
+      <tbody>${righe || `<tr><td colspan="6" style="padding:8px;font-size:12px;opacity:.6">nessun gruppo</td></tr>`}</tbody>
+    </table></div>
+    ${notaUtility('Fino a 6 gruppi. Una misura è presente se il gruppo ha almeno un valore acustico.')}`;
+}
+
+function moduloPulizia(u) {
+  const p = u.impostazioni.pulizia;
+  const manuale = !!p.MANUAL_MODE;
+  return `
+    <p class="sec">Traccia</p>
+    ${percorsoUtility('Traccia da pulire (.csv o .xlsx)', 'perc:INPUT_FILE', u.percorsi.INPUT_FILE, 'file', 'tracce')}
+    ${percorsoUtility('Cartella di output (stesso nome del file)', 'imp:pulizia.OUTPUT_DIR', p.OUTPUT_DIR, 'cartella')}
+
+    <p class="sec" style="margin-top:4px">Blocchi anomali</p>
+    <div style="display:flex;gap:8px">
+      ${campoUtility('Numero di blocchi', 'data-ut-campo="imp:pulizia.N_BLOCKS"', p.N_BLOCKS, { num: true })}
+      ${campoUtility('Durata minima (min)', 'data-ut-campo="imp:pulizia.MIN_MINUTES"', p.MIN_MINUTES, { num: true })}
+      ${campoUtility('ΔD ammesso (dB)', 'data-ut-campo="imp:pulizia.DELTA_D"', p.DELTA_D, { num: true })}
+    </div>
+    <div class="field"><label>Livello di riferimento</label>
+      <div class="seg">
+        <label class="seg-opt${!manuale ? ' on' : ''}"><input type="radio" name="ut-modo" data-ut-modo="auto" ${!manuale ? 'checked' : ''}>Automatico · mediana dei blocchi</label>
+        <label class="seg-opt${manuale ? ' on' : ''}"><input type="radio" name="ut-modo" data-ut-modo="manuale" ${manuale ? 'checked' : ''}>Manuale</label>
+      </div></div>
+    ${manuale ? `<div style="display:flex;gap:8px">${campoUtility('Livello atteso (dB)', 'data-ut-campo="imp:pulizia.MANUAL_LEVEL_DB"', p.MANUAL_LEVEL_DB, { num: true, stile: 'width:180px' })}</div>` : ''}
+    ${notaUtility(manuale
+      ? 'Manuale: si tolgono i blocchi che si scostano di più di ΔD dal livello atteso, sia verso l\'alto sia verso il basso.'
+      : 'Automatico: si tolgono i blocchi oltre mediana + ΔD (solo verso l\'alto).')}
+
+    <button class="btn btn-secondary" data-ut-avanzate style="align-self:flex-start;padding:4px 9px;font-size:11.5px">
+      <i class="ph ${u.avanzate ? 'ph-caret-down' : 'ph-caret-right'}"></i>Impostazioni avanzate</button>
+    ${u.avanzate ? `
+      <div style="display:flex;gap:8px">
+        ${campoUtility('Foglio xlsx', 'data-ut-campo="imp:pulizia.XLSX_SHEET"', p.XLSX_SHEET, { stile: 'flex:2', mono: false })}
+        ${campoUtility('Colonna tempo', 'data-ut-campo="imp:pulizia.XLSX_TIME_COL"', p.XLSX_TIME_COL)}
+        ${campoUtility('Colonna LAeq', 'data-ut-campo="imp:pulizia.XLSX_LAEQ_COL"', p.XLSX_LAEQ_COL)}
+      </div>
+      <div style="display:flex;gap:8px">
+        ${campoUtility('Prima riga (xlsx)', 'data-ut-campo="imp:pulizia.XLSX_FIRST_ROW"', p.XLSX_FIRST_ROW, { num: true })}
+        ${campoUtility('Codifica csv', 'data-ut-campo="imp:pulizia.CSV_ENCODING"', p.CSV_ENCODING)}
+        ${campoUtility('Passo righe (s)', 'data-ut-campo="imp:pulizia.TIME_STEP_S"', p.TIME_STEP_S, { num: true })}
+      </div>` : ''}`;
+}
+
+function moduloIntegrativeCsv(u) {
+  const g = u.impostazioni.integrative_csv;
+  return `
+    ${foglioIntegrativo(u)}
+    <p class="sec" style="margin-top:4px">Destinazione</p>
+    ${percorsoUtility('averaged_data.csv', 'perc:CSV_data_FILE', u.percorsi.CSV_data_FILE, 'file', 'csv')}
+    ${notaUtility('Le righe vengono aggiunte in coda, senza riscrivere quelle presenti. Prima della prima aggiunta si fa una copia averaged_data.csv.bak.')}
+    <p class="sec" style="margin-top:4px">Calcolo</p>
+    ${spuntaUtility('Media energetica ponderata per i tempi', 'imp:integrative_csv.PONDERA_PER_TEMPO', g.PONDERA_PER_TEMPO)}
+    <div style="display:flex;gap:8px;align-items:flex-end">
+      <div class="field" style="flex:1"><label>Deviazione standard (U)</label>
+        <select class="input" style="font-size:12.5px" data-ut-campo="imp:integrative_csv.TIPO_DEVIAZIONE_STANDARD">
+          ${['campione', 'popolazione'].map((v) => `<option value="${v}"${g.TIPO_DEVIAZIONE_STANDARD === v ? ' selected' : ''}>${v}</option>`).join('')}
+        </select></div>
+      <div style="flex:1">${spuntaUtility('Numera la colonna indice del CSV', 'imp:integrative_csv.GESTISCI_COLONNA_INDICE', g.GESTISCI_COLONNA_INDICE)}</div>
+    </div>`;
+}
+
+function moduloIntegrativeRilievi(u) {
+  const r = u.impostazioni.integrative_rilievi;
+  return `
+    ${foglioIntegrativo(u)}
+    <p class="sec" style="margin-top:4px">Destinazione</p>
+    ${percorsoUtility('Rilievi_Fonometrici.xlsx', 'perc:EXCEL_RILIEVI_FONOMETRICI', u.percorsi.EXCEL_RILIEVI_FONOMETRICI, 'file', 'xlsx')}
+    <div style="display:flex;gap:8px">
+      ${campoUtility('Foglio dei rilievi', 'data-ut-campo="imp:integrative_rilievi.FOGLIO_RILIEVI_FONOMETRICI"', r.FOGLIO_RILIEVI_FONOMETRICI, { stile: 'flex:2', mono: false, segnaposto: 'vuoto = foglio attivo' })}
+      ${campoUtility('Colonna ID rilievi', 'data-ut-campo="imp:integrative_rilievi.COLONNA_ID_RILIEVI"', r.COLONNA_ID_RILIEVI)}
+      ${campoUtility('Prima colonna', 'data-ut-campo="imp:integrative_rilievi.COLONNA_INIZIO_DESTINAZIONE"', r.COLONNA_INIZIO_DESTINAZIONE)}
+    </div>
+    ${notaUtility('Ogni gruppo occupa 4 colonne consecutive (tempo, LAeq, LCeq, Picco C) a partire dalla prima colonna indicata.')}
+    ${spuntaUtility('Sovrascrivi le celle già compilate', 'imp:integrative_rilievi.SOVRASCRIVI_CELLE_ESISTENTI', r.SOVRASCRIVI_CELLE_ESISTENTI)}
+    ${spuntaUtility('Crea una copia _backup del file dei rilievi (solo la prima volta)', 'imp:integrative_rilievi.CREA_BACKUP', r.CREA_BACKUP)}`;
+}
+
+const PULSANTI_UTILITY = {
+  pulizia: [['simula', 'ph ph-eye', 'Simula'], ['esegui', 'ph ph-scissors', 'Pulisci e salva']],
+  integrative_csv: [['esegui', 'ph ph-table', 'Aggiungi al CSV']],
+  integrative_rilievi: [['esegui', 'ph ph-file-xls', 'Inserisci nei rilievi']],
+};
+
+function pannelloEsito(u, script) {
+  const verifica = u.verifica[script];
+  const esito = u.esito[script];
+  let html = '';
+  if (verifica) {
+    for (const e of verifica.errori || []) {
+      html += `<div class="avviso errore"><i class="ph-fill ph-warning-circle"></i><div>${esc(e)}</div></div>`;
+    }
+    for (const a of verifica.avvisi || []) {
+      html += `<div class="avviso"><i class="ph-fill ph-warning-circle"></i><div>${esc(a)}</div></div>`;
+    }
+    if (verifica.da_confermare) {
+      html += `<div style="display:flex;gap:8px;align-items:center">
+        <span style="font-size:12px;flex:1">Aggiungere comunque? Le righe con gli stessi ID verranno duplicate.</span>
+        <button class="btn btn-secondary" data-ut-esegui="${script}" data-modo="esegui" data-conferma>
+          <i class="ph ph-warning"></i>Aggiungi comunque</button></div>`;
+    } else if (verifica.ok && !(verifica.avvisi || []).length && !esito) {
+      html += `<div class="avviso ok"><i class="ph-fill ph-check-circle"></i><div>Controlli superati: si può lanciare.</div></div>`;
+    }
+  }
+  if (esito) {
+    html += `<div class="avviso ${esito.ok ? 'ok' : 'errore'}"><i class="ph-fill ${esito.ok ? 'ph-check-circle' : 'ph-warning-circle'}"></i>
+      <div>${esc(esito.testo)}</div></div>`;
+  }
+  return html;
+}
+
+SCHERMATE.tracce = function () {
+  const u = S.utility;
+  if (!u) return '<p class="msub">caricamento…</p>';
+  const script = u.scheda;
+  const inCorso = u.inCorso;
+  const righe = u.output[script] || [];
+
+  const linguetta = (chiave) =>
+    `<button class="tabx${script === chiave ? ' on' : ''}" data-ut-scheda="${chiave}">${esc(u.nomi[chiave])}</button>`;
+
+  const modulo = { pulizia: moduloPulizia, integrative_csv: moduloIntegrativeCsv,
+                   integrative_rilievi: moduloIntegrativeRilievi }[script](u);
+
+  const pulsanti = PULSANTI_UTILITY[script].map(([modo, icona, nome], i, arr) => `
+    <button class="btn ${i === arr.length - 1 ? 'btn-primary' : 'btn-secondary'}" data-ut-esegui="${script}" data-modo="${modo}"${inCorso ? ' disabled' : ''}>
+      <i class="${icona}"></i>${nome}</button>`).join('');
+
+  const uscita = righe.map((r) => `
+    <div class="logline" style="border-left-color:${r.livello === 'info' ? 'transparent' : COLORI_LIVELLO[r.livello]};white-space:pre;font:11.5px/1.7 ui-monospace,Menlo,monospace${r.livello !== 'info' ? `;color:${COLORI_LIVELLO[r.livello]}` : ''}">${esc(r.msg)}</div>`).join('');
+
+  return `
+  ${bandaMessaggio()}
+  ${intestazione('Tracce e misure integrative',
+      `Utility di VRR eseguite con questi valori: <span class="mono">${esc(u.file[script])}</span>`,
+      `<button class="btn btn-secondary" data-ut-default="${script}" style="padding:5px 10px;font-size:11.5px"
+        title="Riporta le impostazioni di questa linguetta ai valori scritti nello script"><i class="ph ph-arrow-counter-clockwise"></i>Valori dello script</button>`)}
+
+  <div style="display:flex;gap:2px;border-bottom:1px solid var(--color-divider)">
+    ${linguetta('pulizia')}${linguetta('integrative_csv')}${linguetta('integrative_rilievi')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;min-height:0;flex:1">
+    <div style="display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;padding-right:4px">
+      ${modulo}
+      <div style="display:flex;gap:8px;align-items:center;padding-top:6px">
+        <button class="btn btn-secondary" data-ut-controlla="${script}"${inCorso ? ' disabled' : ''}><i class="ph ph-list-checks"></i>Controlla</button>
+        <span style="flex:1"></span>${pulsanti}
+      </div>
+      ${pannelloEsito(u, script)}
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+      <div style="display:flex;align-items:center;gap:8px">
+        <p class="sec" style="flex:1">Output dello script</p>
+        ${inCorso && u.inCorsoScript === script ? `<span class="mono" style="font-size:11px;color:var(--color-accent)">in esecuzione…</span>` : ''}
+        <button class="btn btn-secondary" data-ut-pulisci="${script}" style="padding:4px 9px;font-size:11.5px"${righe.length ? '' : ' disabled'}><i class="ph ph-eraser"></i>Pulisci</button>
+      </div>
+      <div id="ut-output" style="flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
+        ${uscita || `<div style="padding:10px 12px;font-size:12px;color:${VAR_TENUE}">${script === 'pulizia'
+          ? 'Con «Simula» si vede il report dei blocchi senza scrivere niente; con «Pulisci e salva» il file pulito va nella cartella di output.'
+          : 'Qui compaiono le righe stampate dallo script.'}</div>`}
+      </div>
+    </div>
+  </div>`;
+};
+
+// ---- caricamento e azioni ----
+
+async function caricaUtility() {
+  const stato = await chiama('utility_stato', {});
+  if (stato.errore) { messaggio(stato.errore, 'errore'); return; }
+  S.utility = {
+    impostazioni: stato.impostazioni, predefinite: stato.predefinite,
+    percorsi: stato.percorsi, nomi: stato.nomi, file: stato.file,
+    scheda: (S.utility && S.utility.scheda) || 'pulizia', avanzate: false,
+    inCorso: !!stato.in_corso, inCorsoScript: '',
+    output: { pulizia: [], integrative_csv: [], integrative_rilievi: [] },
+    verifica: {}, esito: {},
+  };
+}
+
+function datiUtility(script) {
+  return { script, impostazioni: S.utility.impostazioni, percorsi: S.utility.percorsi };
+}
+
+/* Cambiato un valore, i controlli fatti prima non valgono piu' */
+function utilityCambiata() {
+  S.utility.verifica = {};
+  S.utility.esito = {};
+}
+
+async function salvaImpostazioniUtility() {
+  const esito = await chiama('salva_parametri_utility', { impostazioni: S.utility.impostazioni });
+  if (esito.errore) messaggio(esito.errore, 'errore');
+}
+
+function impostaCampoUtility(campo, valore) {
+  const [tipo, percorso] = campo.split(':');
+  if (tipo === 'perc') {
+    S.utility.percorsi[percorso] = valore;
+    utilityCambiata();
+    return Promise.resolve();
+  }
+  const [sezione, chiave] = percorso.split('.');
+  S.utility.impostazioni[sezione][chiave] = valore;
+  utilityCambiata();
+  return salvaImpostazioniUtility();
+}
+
+function valoreCampoUtility(campo) {
+  const [tipo, percorso] = campo.split(':');
+  if (tipo === 'perc') return S.utility.percorsi[percorso] || '';
+  const [sezione, chiave] = percorso.split('.');
+  return S.utility.impostazioni[sezione][chiave] || '';
+}
+
+suClic('[data-ut-scheda]', (nodo) => { S.utility.scheda = nodo.dataset.utScheda; disegna(); });
+suClic('[data-ut-avanzate]', () => { S.utility.avanzate = !S.utility.avanzate; disegna(); });
+
+suModifica('[data-ut-campo]', async (nodo) => {
+  let valore;
+  if (nodo.type === 'checkbox') valore = nodo.checked;
+  else if (nodo.dataset.num !== undefined) valore = leggiParametro(nodo);
+  else valore = nodo.value;     // i nomi dei fogli possono finire con uno spazio
+  await impostaCampoUtility(nodo.dataset.utCampo, valore);
+  disegna();
+});
+
+suModifica('[data-ut-modo]', async (nodo) => {
+  await impostaCampoUtility('imp:pulizia.MANUAL_MODE', nodo.dataset.utModo === 'manuale');
+  disegna();
+});
+
+suClic('[data-ut-sfoglia]', async (nodo) => {
+  const campo = nodo.dataset.utSfoglia;
+  const attuale = valoreCampoUtility(campo)
+    || (campo === 'perc:INPUT_FILE' ? S.utility.percorsi.cartella_tracce : '') || S.root;
+  const scelta = nodo.dataset.dialogo === 'cartella'
+    ? await scegliCartella(attuale)
+    : await scegliFile(attuale, nodo.dataset.filtro || 'xlsx');
+  if (!scelta) return;
+  await impostaCampoUtility(campo, scelta);
+  disegna();
+});
+
+/* Gruppi del foglio integrativo */
+suModifica('[data-ut-gruppo]', async (nodo) => {
+  const [indice, campo] = nodo.dataset.utGruppo.split('.');
+  S.utility.impostazioni.foglio.gruppi[Number(indice)][campo] = nodo.value.trim().toUpperCase();
+  utilityCambiata();
+  await salvaImpostazioniUtility();
+  disegna();
+});
+
+suClic('[data-ut-aggiungi-gruppo]', async () => {
+  const gruppi = S.utility.impostazioni.foglio.gruppi;
+  if (gruppi.length >= 6) return;
+  gruppi.push({ tempo: '', laeq: '', lceq: '', picco_c: '' });
+  utilityCambiata();
+  await salvaImpostazioniUtility();
+  disegna();
+});
+
+suClic('[data-ut-togli-gruppo]', async (nodo) => {
+  S.utility.impostazioni.foglio.gruppi.splice(Number(nodo.dataset.utTogliGruppo), 1);
+  utilityCambiata();
+  await salvaImpostazioniUtility();
+  disegna();
+});
+
+/* Valori dello script: le sezioni usate dalla linguetta tornano ai default */
+suClic('[data-ut-default]', async (nodo) => {
+  const sezioni = { pulizia: ['pulizia'], integrative_csv: ['foglio', 'integrative_csv'],
+                    integrative_rilievi: ['foglio', 'integrative_rilievi'] }[nodo.dataset.utDefault];
+  for (const s of sezioni) {
+    S.utility.impostazioni[s] = JSON.parse(JSON.stringify(S.utility.predefinite[s]));
+  }
+  utilityCambiata();
+  await salvaImpostazioniUtility();
+  messaggio('Impostazioni riportate ai valori scritti nello script.', 'ok');
+});
+
+suClic('[data-ut-controlla]', async (nodo) => {
+  const script = nodo.dataset.utControlla;
+  S.utility.esito[script] = null;
+  S.utility.verifica[script] = await chiama('utility_verifica', datiUtility(script));
+  disegna();
+});
+
+suClic('[data-ut-pulisci]', (nodo) => { S.utility.output[nodo.dataset.utPulisci] = []; disegna(); });
+
+suClic('[data-ut-esegui]', async (nodo) => {
+  const script = nodo.dataset.utEsegui;
+  const dati = datiUtility(script);
+  dati.simulazione = nodo.dataset.modo === 'simula';
+  dati.conferma_duplicati = nodo.dataset.conferma !== undefined;
+  S.utility.esito[script] = null;
+  const esito = await chiama('utility_avvia', dati);
+  if (!esito.ok) {
+    // errori dei controlli o duplicati da confermare: si mostrano sotto il modulo
+    S.utility.verifica[script] = esito.errori || esito.da_confermare ? esito
+      : { ok: false, errori: [esito.errore || 'Avvio non riuscito.'], avvisi: [] };
+    disegna();
+    return;
+  }
+  S.utility.verifica[script] = (esito.avvisi || []).length
+    ? { ok: true, errori: [], avvisi: esito.avvisi } : null;
+  S.utility.inCorso = true;
+  S.utility.inCorsoScript = script;
+  disegna();
+});
+
+/* L'output della pulizia sono centinaia di righe: si ridisegna al massimo una
+   volta per fotogramma invece che a ogni riga. */
+let disegnoUtilityProgrammato = false;
+function disegnaUtilityPresto() {
+  if (disegnoUtilityProgrammato) return;
+  disegnoUtilityProgrammato = true;
+  requestAnimationFrame(() => {
+    disegnoUtilityProgrammato = false;
+    if (S.schermata === 'tracce') { disegna(); scorriOutputUtility(); }
+  });
+}
+
+function scorriOutputUtility() {
+  const nodo = el('ut-output');
+  if (nodo) nodo.scrollTop = nodo.scrollHeight;
+}
+
+/* Evento 'utility' dal canale: OUTPUT true se la pagina va ridisegnata subito */
+function riceviEventoUtility(evento) {
+  const u = S.utility;
+  if (!u) return true;
+  const script = evento.script;
+  const nome = (u.nomi && u.nomi[script]) || script;
+
+  if (evento.fase === 'inizio') {
+    u.inCorso = true;
+    u.inCorsoScript = script;
+    u.output[script] = [];
+    aggiungiRiga('info', `▸ ${nome}${evento.simulazione ? ' (simulazione)' : ''}`);
+    return true;
+  }
+  if (evento.fase === 'log') {
+    const righe = u.output[script] || (u.output[script] = []);
+    righe.push({ livello: evento.livello || 'info', msg: evento.msg });
+    if (righe.length > MAX_RIGHE_UTILITY) righe.splice(0, righe.length - MAX_RIGHE_UTILITY);
+    aggiungiRiga(evento.livello, `${nome} · ${evento.msg}`);
+    disegnaUtilityPresto();
+    return false;
+  }
+  if (evento.fase === 'fine') {
+    u.inCorso = false;
+    u.inCorsoScript = '';
+    const durata = evento.durata ? ` in ${evento.durata} s` : '';
+    const testo = evento.ok
+      ? (evento.simulazione ? `Simulazione conclusa${durata}: nessun file scritto.` : `${nome}: completato${durata}.`)
+      : `${nome}: ${evento.messaggio || 'esecuzione non riuscita'}`;
+    u.esito[script] = { ok: !!evento.ok, testo };
+    if (!evento.ok) S.spia.errore = true;
+    aggiungiRiga(evento.ok ? 'info' : 'error', testo);
+    // averaged_data.csv e' cambiato: Misure singole lo rilegge
+    if (evento.ok && script === 'integrative_csv') S.misure = null;
+    return true;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // Schermata: Attrezzature HAV/WBV (vibrazioni)
 // ---------------------------------------------------------------------------
 
@@ -1568,6 +2011,8 @@ async function scansiona() {
     // i dati della relazione arrivano con la scansione: aprendo la cartella
     // sono gia' quelli del lavoro, senza premere niente
     S.relazione.campi = esito.dati_relazione || {};
+    // i file proposti dalle utility delle tracce dipendono dalla cartella
+    S.utility = null;
     await ricaricaTutto();
     messaggio(`Cartella aperta: ${nomeBase(esito.root)} · modalita' ${S.modalita}`, 'ok');
   } else {
@@ -1916,6 +2361,11 @@ async function riceviEvento(evento) {
         S.spettri = evento.dati;
         S.cartellaSpettri = (evento.dati && evento.dati.cartella) || S.cartellaSpettri;
       }
+      break;
+
+    case 'utility':
+      // le righe dell'output arrivano a centinaia: si ridisegnano a fotogrammi
+      if (!riceviEventoUtility(evento)) return;
       break;
 
     case 'finestra':
