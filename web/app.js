@@ -1263,13 +1263,17 @@ SCHERMATE.spettri = function () {
 // ---------------------------------------------------------------------------
 
 /*
- * Le tre utility di VRR/utility con i loro input in un modulo:
+ * Le utility di VRR/utility con i loro input in un modulo:
  *   pulizia             pulizia_traccia_fonometrica.py
  *   integrative_csv     gestore_tracce_integrative.py
  *   integrative_rilievi inserisci_misure_integrative.py
+ *   allungamento_csv    allungamento_traccia_csv.py
+ *   allungamento_xlsx   allungamento_traccia_xlsx.py
  *
- * Gli script non si toccano: Python ne sovrascrive le costanti e ne chiama
- * main() in un processo separato (runner/runner_utility.py). Le impostazioni
+ * I due allungamenti stanno in una linguetta sola ('allungamento'), che ne
+ * condivide traccia, output ed esito: vedi schedaUtility.
+ *
+ * Gli script non si toccano: Python ne sovrascrive le costanti e li esegue in un processo separato (runner/runner_utility.py). Le impostazioni
  * (blocchi, soglie, fogli, colonne) si salvano a ogni modifica in
  * ~/.analisirischio; i file da usare li propone la cartella aperta e restano
  * per la sessione. Le colonne si scrivono con le lettere di Excel: la
@@ -1406,28 +1410,87 @@ function moduloIntegrativeRilievi(u) {
     ${spuntaUtility('Crea una copia _backup del file dei rilievi (solo la prima volta)', 'imp:integrative_rilievi.CREA_BACKUP', r.CREA_BACKUP)}`;
 }
 
+const SCRIPT_ALLUNGAMENTO = { csv: 'allungamento_csv', xlsx: 'allungamento_xlsx' };
+
+/* linguetta in cui si mostra uno script: output, controlli ed esito stanno li' */
+function schedaUtility(script) {
+  return Object.values(SCRIPT_ALLUNGAMENTO).includes(script) ? 'allungamento' : script;
+}
+
+/* script da usare per la linguetta: l'allungamento dipende dalla traccia scelta ('' se nessuno) */
+function scriptDellaScheda(u) {
+  if (u.scheda !== 'allungamento') return u.scheda;
+  const estensione = /\.([^./\\]+)$/.exec((u.percorsi.file2extend || '').trim());
+  return (estensione && SCRIPT_ALLUNGAMENTO[estensione[1].toLowerCase()]) || '';
+}
+
+function moduloAllungamento(u) {
+  const adatto = scriptDellaScheda(u);
+  const campo = (tipo, chiave, etichetta, o) => campoUtility(etichetta,
+    `data-ut-campo="imp:${SCRIPT_ALLUNGAMENTO[tipo]}.${chiave}"`,
+    u.impostazioni[SCRIPT_ALLUNGAMENTO[tipo]][chiave], { stile: 'flex:none', ...(o || {}) });
+
+  const colonna = (tipo, campi) => {
+    const script = SCRIPT_ALLUNGAMENTO[tipo];
+    const nome = tipo.toUpperCase();
+    const motivo = !adatto ? 'Scegli prima una traccia .csv o .xlsx'
+      : adatto !== script ? `La traccia scelta non è un file .${tipo}` : '';
+    return `
+      <div style="min-width:0;display:flex;flex-direction:column;gap:10px;border:1px solid var(--color-divider);border-radius:8px;padding:12px">
+        <p class="sec">Traccia ${nome}</p>
+        <span class="mono" style="font-size:11px;color:${VAR_TENUE};overflow-wrap:anywhere">${esc(u.file[script])}</span>
+        ${campi}
+        <span style="flex:1"></span>
+        <button class="btn btn-primary" data-ut-esegui="${script}" data-modo="esegui" title="${motivo}"${motivo || u.inCorso ? ' disabled' : ''}>
+          <i class="ph ph-arrows-out-line-horizontal"></i>Allunga ${nome}</button>
+      </div>`;
+  };
+
+  return `
+    <p class="sec">Traccia</p>
+    ${percorsoUtility('Traccia da allungare (.csv o .xlsx)', 'perc:file2extend', u.percorsi.file2extend, 'file', 'tracce_csv_xlsx')}
+    ${notaUtility('La traccia viene ripetuta fino a superare la durata minima e il file originale viene sovrascritto. Prima se ne fa una copia con estensione .bak, che non viene mai riscritta.')}
+    ${azioniUtility(u)}
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+      ${colonna('csv', `
+        ${campo('csv', 'Ttot', 'Durata minima (min)', { num: true })}
+        ${campo('csv', 'TIME_FMT', 'Formato orario')}`)}
+      ${colonna('xlsx', `
+        ${campo('xlsx', 'Ttot', 'Durata minima (min)', { num: true })}
+        ${campo('xlsx', 'SHEET_NAME', 'Foglio', { mono: false })}
+        ${campo('xlsx', 'TIME_COL_HEADER', 'Intestazione colonna tempo', { mono: false })}
+        ${campo('xlsx', 'TIPO_COL_HEADER', 'Intestazione tipo di registrazione', { mono: false })}
+        ${campo('xlsx', 'STOP_MARKER', 'Marcatore di stop', { mono: false })}
+        ${campo('xlsx', 'TIME_FMT', 'Formato data/ora')}`)}
+    </div>`;
+}
+
 const PULSANTI_UTILITY = {
   pulizia: [['simula', 'ph ph-eye', 'Simula'], ['esegui', 'ph ph-scissors', 'Pulisci e salva']],
   integrative_csv: [['esegui', 'ph ph-table', 'Aggiungi al CSV']],
   integrative_rilievi: [['esegui', 'ph ph-file-xls', 'Inserisci nei rilievi']],
+  allungamento: [],     // i pulsanti di lancio stanno nelle due colonne
 };
 
-function pannelloEsito(u, script) {
-  const verifica = u.verifica[script];
-  const esito = u.esito[script];
+function pannelloEsito(u, scheda) {
+  const verifica = u.verifica[scheda];
+  const esito = u.esito[scheda];
   let html = '';
   if (verifica) {
     for (const e of verifica.errori || []) {
       html += `<div class="avviso errore"><i class="ph-fill ph-warning-circle"></i><div>${esc(e)}</div></div>`;
+    }
+    for (const i of esito ? [] : verifica.info || []) {
+      html += `<div class="avviso ok"><i class="ph-fill ph-info"></i><div>${esc(i)}</div></div>`;
     }
     for (const a of verifica.avvisi || []) {
       html += `<div class="avviso"><i class="ph-fill ph-warning-circle"></i><div>${esc(a)}</div></div>`;
     }
     if (verifica.da_confermare) {
       html += `<div style="display:flex;gap:8px;align-items:center">
-        <span style="font-size:12px;flex:1">Aggiungere comunque? Le righe con gli stessi ID verranno duplicate.</span>
-        <button class="btn btn-secondary" data-ut-esegui="${script}" data-modo="esegui" data-conferma>
-          <i class="ph ph-warning"></i>Aggiungi comunque</button></div>`;
+        <span style="font-size:12px;flex:1">${esc(verifica.conferma)}</span>
+        <button class="btn btn-secondary" data-ut-esegui="${scriptDellaScheda(u)}" data-modo="esegui" data-conferma>
+          <i class="ph ph-warning"></i>${scheda === 'allungamento' ? 'Allunga' : 'Aggiungi'} comunque</button></div>`;
     } else if (verifica.ok && !(verifica.avvisi || []).length && !esito) {
       html += `<div class="avviso ok"><i class="ph-fill ph-check-circle"></i><div>Controlli superati: si può lanciare.</div></div>`;
     }
@@ -1439,22 +1502,38 @@ function pannelloEsito(u, script) {
   return html;
 }
 
+/* Controlla, pulsanti di lancio ed esito: in fondo al modulo, o per
+   l'allungamento nella parte comune sopra le due colonne */
+function azioniUtility(u) {
+  const script = scriptDellaScheda(u);
+  const pulsanti = PULSANTI_UTILITY[u.scheda].map(([modo, icona, nome], i, arr) => `
+    <button class="btn ${i === arr.length - 1 ? 'btn-primary' : 'btn-secondary'}" data-ut-esegui="${script}" data-modo="${modo}"${u.inCorso ? ' disabled' : ''}>
+      <i class="${icona}"></i>${nome}</button>`).join('');
+  return `
+      <div style="display:flex;gap:8px;align-items:center;padding-top:6px">
+        <button class="btn btn-secondary" data-ut-controlla="${script}"${u.inCorso || !script ? ' disabled' : ''}><i class="ph ph-list-checks"></i>Controlla</button>
+        <span style="flex:1"></span>${pulsanti}
+      </div>
+      ${pannelloEsito(u, u.scheda)}`;
+}
+
 SCHERMATE.tracce = function () {
   const u = S.utility;
   if (!u) return '<p class="msub">caricamento…</p>';
-  const script = u.scheda;
+  const scheda = u.scheda;
+  const script = scriptDellaScheda(u);
   const inCorso = u.inCorso;
-  const righe = u.output[script] || [];
+  const righe = u.output[scheda] || [];
+  const nomi = { ...u.nomi, allungamento: 'Allungamento tracce' };
+  const nomeFile = script ? u.file[script]
+    : Object.values(SCRIPT_ALLUNGAMENTO).map((s) => u.file[s]).join(' · ');
 
   const linguetta = (chiave) =>
-    `<button class="tabx${script === chiave ? ' on' : ''}" data-ut-scheda="${chiave}">${esc(u.nomi[chiave])}</button>`;
+    `<button class="tabx${scheda === chiave ? ' on' : ''}" data-ut-scheda="${chiave}">${esc(nomi[chiave])}</button>`;
 
   const modulo = { pulizia: moduloPulizia, integrative_csv: moduloIntegrativeCsv,
-                   integrative_rilievi: moduloIntegrativeRilievi }[script](u);
-
-  const pulsanti = PULSANTI_UTILITY[script].map(([modo, icona, nome], i, arr) => `
-    <button class="btn ${i === arr.length - 1 ? 'btn-primary' : 'btn-secondary'}" data-ut-esegui="${script}" data-modo="${modo}"${inCorso ? ' disabled' : ''}>
-      <i class="${icona}"></i>${nome}</button>`).join('');
+                   integrative_rilievi: moduloIntegrativeRilievi,
+                   allungamento: moduloAllungamento }[scheda](u);
 
   const uscita = righe.map(rigaUtility).join('');
   const ultimo = righe.length ? righe[righe.length - 1].seq : 0;
@@ -1462,32 +1541,28 @@ SCHERMATE.tracce = function () {
   return `
   ${bandaMessaggio()}
   ${intestazione('Tracce e misure integrative',
-      `Utility di VRR eseguite con questi valori: <span class="mono">${esc(u.file[script])}</span>`,
-      `<button class="btn btn-secondary" data-ut-default="${script}" style="padding:5px 10px;font-size:11.5px"
+      `Utility di VRR eseguite con questi valori: <span class="mono">${esc(nomeFile)}</span>`,
+      `<button class="btn btn-secondary" data-ut-default="${scheda}" style="padding:5px 10px;font-size:11.5px"
         title="Riporta le impostazioni di questa linguetta ai valori scritti nello script"><i class="ph ph-arrow-counter-clockwise"></i>Valori dello script</button>`)}
 
   <div style="display:flex;gap:2px;border-bottom:1px solid var(--color-divider)">
-    ${linguetta('pulizia')}${linguetta('integrative_csv')}${linguetta('integrative_rilievi')}
+    ${linguetta('pulizia')}${linguetta('integrative_csv')}${linguetta('integrative_rilievi')}${linguetta('allungamento')}
   </div>
 
   <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;min-height:0;flex:1">
     <div style="display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;padding-right:4px">
       ${modulo}
-      <div style="display:flex;gap:8px;align-items:center;padding-top:6px">
-        <button class="btn btn-secondary" data-ut-controlla="${script}"${inCorso ? ' disabled' : ''}><i class="ph ph-list-checks"></i>Controlla</button>
-        <span style="flex:1"></span>${pulsanti}
-      </div>
-      ${pannelloEsito(u, script)}
+      ${scheda === 'allungamento' ? '' : azioniUtility(u)}
     </div>
 
     <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
       <div style="display:flex;align-items:center;gap:8px">
         <p class="sec" style="flex:1">Output dello script</p>
-        ${inCorso && u.inCorsoScript === script ? `<span class="mono" style="font-size:11px;color:var(--color-accent)">in esecuzione…</span>` : ''}
-        <button class="btn btn-secondary" data-ut-pulisci="${script}" style="padding:4px 9px;font-size:11.5px"${righe.length ? '' : ' disabled'}><i class="ph ph-eraser"></i>Pulisci</button>
+        ${inCorso && schedaUtility(u.inCorsoScript) === scheda ? `<span class="mono" style="font-size:11px;color:var(--color-accent)">in esecuzione…</span>` : ''}
+        <button class="btn btn-secondary" data-ut-pulisci="${scheda}" style="padding:4px 9px;font-size:11.5px"${righe.length ? '' : ' disabled'}><i class="ph ph-eraser"></i>Pulisci</button>
       </div>
-      <div id="ut-output" data-script="${script}" data-ultimo="${ultimo}" style="flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
-        ${uscita || `<div style="padding:10px 12px;font-size:12px;color:${VAR_TENUE}">${script === 'pulizia'
+      <div id="ut-output" data-script="${scheda}" data-ultimo="${ultimo}" style="flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--color-text) 3%,transparent);border-radius:8px;padding:8px 0">
+        ${uscita || `<div style="padding:10px 12px;font-size:12px;color:${VAR_TENUE}">${scheda === 'pulizia'
           ? 'Con «Simula» si vede il report dei blocchi senza scrivere niente; con «Pulisci e salva» il file pulito va nella cartella di output.'
           : 'Qui compaiono le righe stampate dallo script.'}</div>`}
       </div>
@@ -1505,7 +1580,7 @@ async function caricaUtility() {
     percorsi: stato.percorsi, nomi: stato.nomi, file: stato.file,
     scheda: (S.utility && S.utility.scheda) || 'pulizia', avanzate: false,
     inCorso: !!stato.in_corso, inCorsoScript: '',
-    output: { pulizia: [], integrative_csv: [], integrative_rilievi: [] },
+    output: { pulizia: [], integrative_csv: [], integrative_rilievi: [], allungamento: [] },
     verifica: {}, esito: {},
   };
 }
@@ -1565,7 +1640,7 @@ suModifica('[data-ut-modo]', async (nodo) => {
 suClic('[data-ut-sfoglia]', async (nodo) => {
   const campo = nodo.dataset.utSfoglia;
   const attuale = valoreCampoUtility(campo)
-    || (campo === 'perc:INPUT_FILE' ? S.utility.percorsi.cartella_tracce : '') || S.root;
+    || (['perc:INPUT_FILE', 'perc:file2extend'].includes(campo) ? S.utility.percorsi.cartella_tracce : '') || S.root;
   const scelta = nodo.dataset.dialogo === 'cartella'
     ? await scegliCartella(attuale)
     : await scegliFile(attuale, nodo.dataset.filtro || 'xlsx');
@@ -1602,7 +1677,8 @@ suClic('[data-ut-togli-gruppo]', async (nodo) => {
 /* Valori dello script: le sezioni usate dalla linguetta tornano ai default */
 suClic('[data-ut-default]', async (nodo) => {
   const sezioni = { pulizia: ['pulizia'], integrative_csv: ['foglio', 'integrative_csv'],
-                    integrative_rilievi: ['foglio', 'integrative_rilievi'] }[nodo.dataset.utDefault];
+                    integrative_rilievi: ['foglio', 'integrative_rilievi'],
+                    allungamento: Object.values(SCRIPT_ALLUNGAMENTO) }[nodo.dataset.utDefault];
   for (const s of sezioni) {
     S.utility.impostazioni[s] = JSON.parse(JSON.stringify(S.utility.predefinite[s]));
   }
@@ -1613,8 +1689,9 @@ suClic('[data-ut-default]', async (nodo) => {
 
 suClic('[data-ut-controlla]', async (nodo) => {
   const script = nodo.dataset.utControlla;
-  S.utility.esito[script] = null;
-  S.utility.verifica[script] = await chiama('utility_verifica', datiUtility(script));
+  const scheda = schedaUtility(script);
+  S.utility.esito[scheda] = null;
+  S.utility.verifica[scheda] = await chiama('utility_verifica', datiUtility(script));
   disegna();
 });
 
@@ -1624,17 +1701,18 @@ suClic('[data-ut-esegui]', async (nodo) => {
   const script = nodo.dataset.utEsegui;
   const dati = datiUtility(script);
   dati.simulazione = nodo.dataset.modo === 'simula';
-  dati.conferma_duplicati = nodo.dataset.conferma !== undefined;
-  S.utility.esito[script] = null;
+  dati.confermato = nodo.dataset.conferma !== undefined;
+  const scheda = schedaUtility(script);
+  S.utility.esito[scheda] = null;
   const esito = await chiama('utility_avvia', dati);
   if (!esito.ok) {
     // errori dei controlli o duplicati da confermare: si mostrano sotto il modulo
-    S.utility.verifica[script] = esito.errori || esito.da_confermare ? esito
+    S.utility.verifica[scheda] = esito.errori || esito.da_confermare ? esito
       : { ok: false, errori: [esito.errore || 'Avvio non riuscito.'], avvisi: [] };
     disegna();
     return;
   }
-  S.utility.verifica[script] = (esito.avvisi || []).length
+  S.utility.verifica[scheda] = (esito.avvisi || []).length
     ? { ok: true, errori: [], avvisi: esito.avvisi } : null;
   S.utility.inCorso = true;
   S.utility.inCorsoScript = script;
@@ -1678,17 +1756,18 @@ function riceviEventoUtility(evento) {
   const u = S.utility;
   if (!u) return true;
   const script = evento.script;
+  const scheda = schedaUtility(script);
   const nome = (u.nomi && u.nomi[script]) || script;
 
   if (evento.fase === 'inizio') {
     u.inCorso = true;
     u.inCorsoScript = script;
-    u.output[script] = [];
+    u.output[scheda] = [];
     aggiungiRiga('info', `▸ ${nome}${evento.simulazione ? ' (simulazione)' : ''}`);
     return true;
   }
   if (evento.fase === 'log') {
-    const righe = u.output[script] || (u.output[script] = []);
+    const righe = u.output[scheda] || (u.output[scheda] = []);
     u.seq = (u.seq || 0) + 1;
     righe.push({ seq: u.seq, livello: evento.livello || 'info', msg: evento.msg });
     if (righe.length > MAX_RIGHE_UTILITY) righe.splice(0, righe.length - MAX_RIGHE_UTILITY);
@@ -1702,7 +1781,7 @@ function riceviEventoUtility(evento) {
     const testo = evento.ok
       ? (evento.simulazione ? `Simulazione conclusa${durata}: nessun file scritto.` : `${nome}: completato${durata}.`)
       : `${nome}: ${evento.messaggio || 'esecuzione non riuscita'}`;
-    u.esito[script] = { ok: !!evento.ok, testo };
+    u.esito[scheda] = { ok: !!evento.ok, testo };
     if (!evento.ok) S.spia.errore = true;
     aggiungiRiga(evento.ok ? 'info' : 'error', testo);
     // averaged_data.csv e' cambiato: Misure singole lo rilegge

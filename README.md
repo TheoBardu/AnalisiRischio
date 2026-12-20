@@ -59,8 +59,8 @@ usa allo stesso modo.
   tabella A(8) precompilate dai risultati. Si genera solo il rumore, solo le
   vibrazioni o tutte e due.
 - **Sistema le tracce e integra le misure**: dalla schermata *Tracce e
-  integrative* si impostano e si lanciano le tre utility di VRR per la pulizia
-  di una traccia e per le misure integrative (vedi sotto).
+  integrative* si impostano e si lanciano le utility di VRR per la pulizia e
+  l'allungamento di una traccia e per le misure integrative (vedi sotto).
 - **Tema chiaro o scuro**: un interruttore in fondo alla barra laterale, la
   scelta viene ricordata.
 
@@ -84,7 +84,7 @@ runner/
   runner_rumore.py          pipeline VRR
   runner_vibrazioni.py      pipeline VRV
   runner_relazione.py       scrittura .docx con i write_docx dei backend
-  runner_utility.py         utility di VRR/utility per tracce e misure integrative
+  runner_utility.py         utility di VRR/utility per tracce (anche allungamento) e integrative
 relazione/
   contesto.py               campi e contesto per i modelli .docx
   generatore.py             avvio del runner della relazione e raccolta esiti
@@ -145,7 +145,7 @@ backend restano intatti.
 ## Tracce e misure integrative
 
 La schermata *Tracce e integrative* (ramo rumore, disponibile appena aperta la
-cartella) mette in un modulo gli input di tre utility di `VRR/utility`, che
+cartella) mette in un modulo gli input di cinque utility di `VRR/utility`, che
 prima si usavano modificando le costanti in testa al file:
 
 | linguetta | script | cosa fa |
@@ -153,12 +153,19 @@ prima si usavano modificando le costanti in testa al file:
 | Pulizia traccia | `pulizia_traccia_fonometrica.py` | toglie i blocchi con LAeq anomalo da una traccia .csv/.xlsx e salva la copia pulita |
 | Integrative → averaged_data.csv | `gestore_tracce_integrative.py` | aggiunge in coda ad `averaged_data.csv` le misure del foglio integrativo |
 | Integrative → Rilievi fonometrici | `inserisci_misure_integrative.py` | copia le misure integrative in `Rilievi_Fonometrici.xlsx`, per ID |
+| Allungamento tracce | `allungamento_traccia_csv.py`, `allungamento_traccia_xlsx.py` | ripete una traccia fino a superare una durata minima, sovrascrivendo il file |
 
 Gli script non vengono modificati e la loro logica non cambia:
 `runner/runner_utility.py` li carica in un processo separato, ne sovrascrive le
 costanti con i valori del modulo (solo quelle previste, un nome sconosciuto e'
 un errore) e ne chiama `main()`. Per la pulizia c'e' anche **Simula**, che usa le
 funzioni dello script (lettura, selezione dei blocchi, report) senza salvare.
+
+I due script di allungamento non hanno `main()` e lavorano gia' all'import sul
+file scritto nel sorgente: il runner ne sostituisce le costanti nel sorgente
+letto in memoria, *prima* di eseguirlo, e si rifiuta di partire se la traccia non
+e' indicata. La linguetta ha la traccia in comune e una colonna di parametri per
+formato; si attiva solo il pulsante adatto all'estensione scelta.
 
 - Le **impostazioni** (blocchi, durata minima, ΔD, modalita', fogli, colonne,
   gruppi) sono dell'installazione e vanno in `parametri_utility_rumore.json`;
@@ -175,6 +182,9 @@ funzioni dello script (lettura, selezione dei blocchi, report) senza salvare.
   integrativo gia' presenti in `averaged_data.csv` vanno confermati, perche' lo
   script aggiunge sempre in coda e li duplicherebbe; prima della prima aggiunta
   si fa `averaged_data.csv.bak`.
+- Per l'allungamento **Controlla** dice durata attuale, copie e durata finale.
+  Prima del lancio si fa `<traccia>.bak`; una traccia che dura gia' quanto
+  richiesto va confermata, perche' lo script aggiunge comunque altre copie.
 
 ## Relazione .docx
 

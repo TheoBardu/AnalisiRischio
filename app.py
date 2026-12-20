@@ -82,7 +82,7 @@ class Ponte(QObject):
         # anche la lettura degli spettri dura secondi: se girasse nella slot
         # bloccherebbe il ciclo di Qt e la pagina resterebbe congelata
         self.spettri_in_corso = False
-        # utility delle tracce (pulizia, misure integrative): una alla volta
+        # utility delle tracce (pulizia, integrative, allungamento): una alla volta
         self.utility_in_corso = False
 
     # ------------------------------------------------------------------
@@ -187,6 +187,7 @@ class Ponte(QObject):
         'immagini': 'Immagini (*.png *.jpg *.jpeg *.gif *.bmp *.tif *.tiff)',
         'tracce': 'Tracce fonometriche (*.csv *.xlsx *.xlsm)',
         'csv': 'File CSV (*.csv)',
+        'tracce_csv_xlsx': 'Tracce fonometriche (*.csv *.xlsx)',
     }
 
     FILTRI_SALVATAGGIO = {'pdf': 'Documenti PDF (*.pdf)'}
@@ -392,7 +393,7 @@ class Ponte(QObject):
         return self._avvia_spettri(lavoro, 'pdf')
 
     # ---- utility delle tracce (rumore) -------------------------------
-    # Pulizia di una traccia e misure integrative: le tre utility di
+    # Pulizia e allungamento di una traccia, misure integrative: le utility di
     # VRR/utility, lanciate da runner/runner_utility.py senza modificarle.
 
     def _azione_utility_stato(self, _):
@@ -421,8 +422,8 @@ class Ponte(QObject):
         eventi ('utility', fase 'log'), l'esito con la fase 'fine'.
 
         Si riparte sempre dai controlli: se c'e' un errore non si lancia. Gli
-        ID gia' presenti in averaged_data.csv fermano il lancio finche' la
-        pagina non conferma con 'conferma_duplicati'.
+        ID gia' presenti in averaged_data.csv e le tracce gia' abbastanza
+        lunghe fermano il lancio finche' la pagina non manda 'confermato'.
         """
         chiave = dati.get('script', '')
         simulazione = bool(dati.get('simulazione'))
@@ -435,14 +436,16 @@ class Ponte(QObject):
         controllo = utility_rumore.verifica(chiave, imp, dati.get('percorsi', {}))
         if not controllo['ok']:
             return dict(controllo, ok=False, errore=controllo['errori'][0])
-        if controllo['duplicati'] and not dati.get('conferma_duplicati'):
+        if controllo['conferma'] and not dati.get('confermato'):
             return dict(controllo, ok=False, da_confermare=True,
                         errore=controllo['avvisi'][-1])
 
         valori = controllo['valori']
         copia = ''
         if chiave == 'integrative_csv':
-            copia = utility_rumore.copia_sicurezza_medie(valori['CSV_data_FILE'])
+            copia = utility_rumore.copia_sicurezza(valori['CSV_data_FILE'])
+        elif chiave in utility_rumore.ESTENSIONE_ALLUNGAMENTO:
+            copia = utility_rumore.copia_sicurezza(valori['file2extend'])
 
         self.utility_in_corso = True
         threading.Thread(target=self._esegui_utility,

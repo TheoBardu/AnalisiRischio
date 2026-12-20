@@ -2,14 +2,16 @@
 """
 Utility delle tracce fonometriche: impostazioni, controlli e lancio.
 
-Le tre utility stanno in VRR/utility e non vengono modificate:
+Le utility stanno in VRR/utility e non vengono modificate:
 
     pulizia_traccia_fonometrica.py    ('pulizia')
     gestore_tracce_integrative.py     ('integrative_csv')
     inserisci_misure_integrative.py   ('integrative_rilievi')
+    allungamento_traccia_csv.py       ('allungamento_csv')
+    allungamento_traccia_xlsx.py      ('allungamento_xlsx')
 
 Le si esegue con runner/runner_utility.py, che ne sovrascrive le costanti e ne
-chiama main(). Qui si preparano quelle costanti a partire da ciò che compila
+chiama main() (i due script di allungamento non ce l'hanno: li esegue interi). Qui si preparano quelle costanti a partire da ciò che compila
 l'interfaccia.
 
 Impostazioni e percorsi stanno in due posti diversi:
@@ -28,11 +30,13 @@ la conversione avviene qui, una volta per script.
 
 import ast
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 
 from core import configurazione
 
@@ -43,13 +47,20 @@ FILE_SCRIPT = {
     'pulizia': 'pulizia_traccia_fonometrica.py',
     'integrative_csv': 'gestore_tracce_integrative.py',
     'integrative_rilievi': 'inserisci_misure_integrative.py',
+    'allungamento_csv': 'allungamento_traccia_csv.py',
+    'allungamento_xlsx': 'allungamento_traccia_xlsx.py',
 }
 
 NOMI_SCRIPT = {
     'pulizia': 'Pulizia traccia',
     'integrative_csv': 'Integrative → averaged_data.csv',
     'integrative_rilievi': 'Integrative → Rilievi fonometrici',
+    'allungamento_csv': 'Allungamento traccia CSV',
+    'allungamento_xlsx': 'Allungamento traccia XLSX',
 }
+
+# estensione della traccia che ciascuno script di allungamento sa trattare
+ESTENSIONE_ALLUNGAMENTO = {'allungamento_csv': '.csv', 'allungamento_xlsx': '.xlsx'}
 
 NOME_MEDIE = 'averaged_data.csv'
 NOME_RILIEVI = 'Rilievi_Fonometrici.xlsx'
@@ -80,6 +91,12 @@ RISERVA = {
         'FOGLIO_RILIEVI_FONOMETRICI': 'Dati', 'COLONNA_ID_RILIEVI': 1,
         'COLONNA_INIZIO_DESTINAZIONE': 7, 'SOVRASCRIVI_CELLE_ESISTENTI': True,
         'CREA_BACKUP': True,
+    },
+    'allungamento_csv': {'Ttot': 6, 'TIME_FMT': '%H:%M:%S'},
+    'allungamento_xlsx': {
+        'Ttot': 6, 'SHEET_NAME': 'Profilo storico', 'TIME_FMT': '%Y-%m-%d  %H:%M:%S',
+        'TIME_COL_HEADER': 'Data/Tempo', 'TIPO_COL_HEADER': 'Tipo di registrazione',
+        'STOP_MARKER': 'Fermare',
     },
 }
 
@@ -158,7 +175,8 @@ def impostazioni_predefinite():
     Impostazioni nel formato dell'interfaccia, con i default degli script.
 
     OUTPUT: {'pulizia': {...}, 'foglio': {...}, 'integrative_csv': {...},
-             'integrative_rilievi': {...}}
+             'integrative_rilievi': {...}, 'allungamento_csv': {...},
+             'allungamento_xlsx': {...}}
     """
     pulizia = _default_script('pulizia')
     pulizia['XLSX_TIME_COL'] = lettera(pulizia['XLSX_TIME_COL'])
@@ -181,7 +199,9 @@ def impostazioni_predefinite():
     rilievi['COLONNA_INIZIO_DESTINAZIONE'] = lettera(rilievi['COLONNA_INIZIO_DESTINAZIONE'])
 
     return {'pulizia': pulizia, 'foglio': foglio,
-            'integrative_csv': gestore, 'integrative_rilievi': rilievi}
+            'integrative_csv': gestore, 'integrative_rilievi': rilievi,
+            'allungamento_csv': _default_script('allungamento_csv'),
+            'allungamento_xlsx': _default_script('allungamento_xlsx')}
 
 
 def impostazioni():
@@ -208,7 +228,7 @@ def percorsi_predefiniti(scansione):
     """
     File di lavoro proposti per la cartella aperta.
 
-    OUTPUT: {'cartella_tracce', 'INPUT_FILE', 'file_integrativo',
+    OUTPUT: {'cartella_tracce', 'INPUT_FILE', 'file2extend', 'file_integrativo',
              'CSV_data_FILE', 'EXCEL_RILIEVI_FONOMETRICI'}
     """
     ramo = (scansione or {}).get('rumore', {}) or {}
@@ -217,6 +237,7 @@ def percorsi_predefiniti(scansione):
     return {
         'cartella_tracce': misure,
         'INPUT_FILE': '',
+        'file2extend': '',
         # negli esempi degli script il foglio integrativo sta nella scheda
         # dei gruppi della root
         'file_integrativo': (scansione or {}).get('scheda', ''),
@@ -288,6 +309,21 @@ def costanti(chiave, imp, percorsi):
             valori[nome] = _intero(nome, p.get(nome))
         for nome in DECIMALI:
             valori[nome] = _decimale(nome, p.get(nome))
+        return valori
+
+    if chiave in ESTENSIONE_ALLUNGAMENTO:
+        a = imp[chiave]
+        valori = {'file2extend': str(percorsi.get('file2extend') or '').strip()}
+        for nome in RISERVA[chiave]:
+            if nome == 'Ttot':
+                valori[nome] = _decimale('Durata minima', a.get(nome))
+                if not math.isfinite(valori[nome]) or valori[nome] <= 0:
+                    raise ValueError('Durata minima: serve un numero maggiore di zero.')
+                continue
+            # gli spazi contano: fanno parte dei nomi e del formato orario
+            valori[nome] = str(a.get(nome) or '')
+            if not valori[nome].strip():
+                raise ValueError(f'{nome}: valore non indicato.')
         return valori
 
     foglio = imp['foglio']
@@ -388,13 +424,129 @@ def _id_gia_presenti(valori):
     return sorted(nel_foglio & nel_csv, key=str)
 
 
+def _orario(testo, formato):
+    try:
+        return datetime.strptime(testo, formato)
+    except (TypeError, ValueError):
+        raise ValueError(f'Orario {testo!r} non leggibile con il formato «{formato}».')
+
+
+def _misura_csv(valori):
+    """Durata della traccia .csv, letta come fa lo script. OUTPUT: vedi _misura_xlsx."""
+    with open(valori['file2extend'], encoding='latin-1') as f:
+        righe = f.read().splitlines()
+    fine = next((i for i in range(2, len(righe)) if not righe[i].strip()), None)
+    if fine is None:
+        raise ValueError('Nella traccia manca la riga vuota che separa i dati dalle statistiche.')
+    if righe[1].split(';')[0] != 'Time':
+        raise ValueError('La prima colonna della traccia non è «Time»: formato non riconosciuto.')
+    dati = righe[2:fine]
+    if not dati:
+        raise ValueError('La traccia non contiene righe di dati.')
+    prima, ultima = (_orario(r.split(';')[0], valori['TIME_FMT']) for r in (dati[0], dati[-1]))
+    durata = (ultima - prima).total_seconds()
+    return durata, durata + 1, len(dati) == durata + 1, []
+
+
+def _misura_xlsx(valori):
+    """
+    Durata della traccia .xlsx, letta come fa lo script.
+
+    OUTPUT: (durata in s, passo fra i blocchi in s, righe a passo di 1 s, avvisi)
+    """
+    import openpyxl
+    wb = openpyxl.load_workbook(valori['file2extend'])
+    if valori['SHEET_NAME'] not in wb.sheetnames:
+        raise ValueError(f'Foglio «{valori["SHEET_NAME"]}» non trovato. '
+                         f'Fogli presenti: {", ".join(wb.sheetnames)}')
+    ws = wb[valori['SHEET_NAME']]
+    intestazioni = [str(c.value or '') for c in ws[1]]
+
+    def colonna(testo):
+        return next((i for i, h in enumerate(intestazioni, 1) if testo in h), None)
+
+    tempo, tipo = colonna(valori['TIME_COL_HEADER']), colonna(valori['TIPO_COL_HEADER'])
+    if tempo is None:
+        raise ValueError(f'Colonna «{valori["TIME_COL_HEADER"]}» non trovata nel foglio '
+                         f'«{valori["SHEET_NAME"]}».')
+    ultima_riga = 1
+    while ws.cell(row=ultima_riga + 1, column=tempo).value is not None:
+        ultima_riga += 1
+    if ultima_riga < 2:
+        raise ValueError('La traccia non contiene righe di dati.')
+
+    stop = tipo is not None \
+        and ws.cell(row=ultima_riga, column=tipo).value == valori['STOP_MARKER']
+    avvisi = []
+    if not stop:
+        avvisi.append(f'L\'ultima riga non è marcata «{valori["STOP_MARKER"]}»: verrà '
+                      f'ripetuta in ogni copia come una riga di misura.')
+    prima, ultima = (_orario(ws.cell(row=r, column=tempo).value, valori['TIME_FMT'])
+                     for r in (2, ultima_riga))
+    durata = (ultima - prima).total_seconds()
+    passo = durata if stop else durata + 1
+    righe = ultima_riga - 1 - (1 if stop else 0)
+    return durata, passo, righe == passo, avvisi
+
+
+def _minuti(secondi):
+    return f'{secondi / 60:.1f}'.replace('.', ',') + ' min'
+
+
+def _verifica_allungamento(chiave, valori, esito):
+    """Controlli delle utility di allungamento: completa errori, avvisi, info, conferma."""
+    errori, avvisi = esito['errori'], esito['avvisi']
+    traccia, estensione = valori['file2extend'], ESTENSIONE_ALLUNGAMENTO[chiave]
+    if not traccia:
+        errori.append('Scegli la traccia da allungare (.csv o .xlsx).')
+        return
+    if not os.path.isfile(traccia):
+        errori.append(f'Traccia non trovata: {traccia}')
+        return
+    if os.path.splitext(traccia)[1].lower() != estensione:
+        errori.append(f'Questo script tratta solo tracce {estensione}.')
+        return
+
+    misura = _misura_csv if chiave == 'allungamento_csv' else _misura_xlsx
+    try:
+        durata, passo, regolare, note = misura(valori)
+    except ValueError as errore:
+        errori.append(str(errore))
+        return
+    except Exception as errore:
+        errori.append(f'La traccia non si legge: {errore}')
+        return
+    if durata <= 0:
+        errori.append('La durata della traccia risulta nulla o negativa: ha una sola riga, '
+                      'oppure passa la mezzanotte.')
+        return
+
+    copie = math.ceil(valori['Ttot'] * 60 / durata)
+    esito['info'].append(f'Durata attuale {_minuti(durata)} · copie da aggiungere: {copie} · '
+                         f'durata finale {_minuti(copie * passo + durata)}.')
+    avvisi.extend(note)
+    if not regolare:
+        avvisi.append('Le righe non sono tutte a distanza di 1 secondo: nelle copie gli orari '
+                      'avanzano comunque di 1 secondo per riga.')
+    if os.path.exists(traccia + '.bak'):
+        avvisi.append(f'Esiste già {os.path.basename(traccia)}.bak: la traccia è '
+                      f'probabilmente già stata allungata. La copia non verrà riscritta.')
+    if durata >= valori['Ttot'] * 60:
+        avvisi.append(f'La traccia dura già {_minuti(durata)}, almeno quanto richiesto: lo '
+                      f'script aggiunge comunque altre copie.')
+        esito['conferma'] = 'Allungare comunque la traccia?'
+
+
 def verifica(chiave, imp, percorsi):
     """
     Controlli prima del lancio. Non cambiano niente: dicono cosa non va.
 
-    OUTPUT: {'ok', 'errori': [...], 'avvisi': [...], 'duplicati': [...], 'valori': {...}}
+    OUTPUT: {'ok', 'errori': [...], 'avvisi': [...], 'info': [...],
+             'duplicati': [...], 'conferma', 'valori': {...}}
+            'conferma' è la domanda da confermare prima del lancio, o ''
     """
-    esito = {'ok': False, 'errori': [], 'avvisi': [], 'duplicati': [], 'valori': {}}
+    esito = {'ok': False, 'errori': [], 'avvisi': [], 'info': [], 'duplicati': [],
+             'conferma': '', 'valori': {}}
     try:
         valori = costanti(chiave, imp, percorsi)
     except ValueError as errore:
@@ -441,6 +593,8 @@ def verifica(chiave, imp, percorsi):
                 avvisi.append(f'{len(esito["duplicati"])} ID sono già in averaged_data.csv '
                               f'({", ".join(esito["duplicati"])}): lo script aggiunge '
                               f'sempre in coda, verrebbero duplicati.')
+                esito['conferma'] = ('Aggiungere comunque? Le righe con gli stessi ID '
+                                     'verranno duplicate.')
 
     elif chiave == 'integrative_rilievi':
         _controlla_foglio(valori['EXCEL_MISURE_INTEGRATIVE'],
@@ -450,14 +604,17 @@ def verifica(chiave, imp, percorsi):
                           valori['FOGLIO_RILIEVI_FONOMETRICI'],
                           'Rilievi fonometrici', errori)
 
+    elif chiave in ESTENSIONE_ALLUNGAMENTO:
+        _verifica_allungamento(chiave, valori, esito)
+
     esito['ok'] = not errori
     return esito
 
 
-def copia_sicurezza_medie(percorso):
+def copia_sicurezza(percorso):
     """
-    Copia averaged_data.csv in .bak prima dell'aggiunta, come le altre
-    scritture dell'applicazione: la prima copia resta, cosi' l'originale non
+    Copia un file (averaged_data.csv, una traccia) in .bak prima che lo script
+    lo modifichi, come le altre scritture dell'applicazione: la prima copia resta, cosi' l'originale non
     si perde rilanciando piu' volte. OUTPUT: percorso della copia, o ''.
     """
     if not percorso or not os.path.isfile(percorso):
@@ -476,7 +633,7 @@ def esegui(chiave, cartella_vrr, valori, simulazione=False, su_evento=None):
     """
     Lancia runner_utility.py e inoltra l'output riga per riga.
 
-    INPUT:  chiave      - 'pulizia', 'integrative_csv' o 'integrative_rilievi'
+    INPUT:  chiave      - una delle chiavi di FILE_SCRIPT
             valori      - costanti dello script (vedi costanti())
             simulazione - solo per la pulizia: nessun file scritto
             su_evento   - callback(evento) per le righe di log
