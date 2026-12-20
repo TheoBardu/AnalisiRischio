@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from runner import nomi_pdf
 from runner import passi as elenco_passi
 from runner import protocollo
 from runner.protocollo import Sequenza, carica_modulo, emetti, log
@@ -28,12 +29,20 @@ NOME_AGGIORNATO = 'VR8h_totale_aggiornato.xlsx'
 NOME_SCHEDA = 'scheda_gruppi_dpi.xlsx'
 NOME_ALLEGATI = 'allegati'
 
-# fogli di calcolo esportati in PDF nella cartella allegati/, nell'ordine
-ALLEGATI_PDF = (NOME_AGGIORNATO, NOME_RILIEVI)
+# fogli di calcolo esportati in PDF nella cartella allegati/, nell'ordine, con
+# il nome del PDF: i nomi si cambiano in nomi_pdf.py
+ALLEGATI_PDF = (
+    (NOME_AGGIORNATO, nomi_pdf.PDF_VR8H_AGGIORNATO),
+    (NOME_RILIEVI, nomi_pdf.PDF_RILIEVI),
+)
 
 
 def _nome_pdf(nome_xlsx):
-    """VR8h_totale_aggiornato.xlsx -> VR8h_totale_aggiornato.pdf"""
+    """
+    VR8h_totale_aggiornato.xlsx -> VR8h_totale_aggiornato.pdf
+
+    Nome che le versioni precedenti davano ai PDF: serve solo alla pulizia.
+    """
     return os.path.splitext(nome_xlsx)[0] + '.pdf'
 
 
@@ -91,10 +100,12 @@ def costruisci_passi(cfg, stato):
         da_rimuovere = [os.path.join(cartella_output, NOME_TOTALE),
                         os.path.join(cartella_output, NOME_RIEPILOGO),
                         os.path.join(cartella_output, NOME_AGGIORNATO)]
-        # i PDF in allegati/, piu' quello che le versioni precedenti
-        # lasciavano accanto all'xlsx in output/
-        da_rimuovere += [os.path.join(cartella_allegati, _nome_pdf(nome))
-                         for nome in ALLEGATI_PDF]
+        # i PDF in allegati/, con il nome configurato e con quello storico
+        # uguale all'xlsx, piu' quello che le versioni precedenti lasciavano
+        # accanto all'xlsx in output/
+        for nome, nome_pdf in ALLEGATI_PDF:
+            da_rimuovere += [os.path.join(cartella_allegati, nome_pdf),
+                             os.path.join(cartella_allegati, _nome_pdf(nome))]
         da_rimuovere.append(os.path.join(cartella_output, _nome_pdf(NOME_AGGIORNATO)))
         if cfg.get('rileggi_misure', False):
             da_rimuovere += [os.path.join(cartella_dati, 'averaged_data.csv'),
@@ -189,7 +200,7 @@ def costruisci_passi(cfg, stato):
         esporta = carica_modulo(os.path.join(cartella_vrr, 'utility'), 'export_excel2pdf')
         os.makedirs(cartella_allegati, exist_ok=True)
         qualcosa = False
-        for nome in ALLEGATI_PDF:
+        for nome, nome_pdf in ALLEGATI_PDF:
             documento = os.path.join(cartella_output, nome)
             if not os.path.exists(documento):
                 log(f'{nome} assente: export PDF saltato.', 'warning')
@@ -197,7 +208,7 @@ def costruisci_passi(cfg, stato):
             try:
                 esporta.esporta_pdf(
                     documento,
-                    pdf_output=os.path.join(cartella_allegati, _nome_pdf(nome)))
+                    pdf_output=os.path.join(cartella_allegati, nome_pdf))
                 qualcosa = True
             except Exception as errore:
                 log(f'Export PDF di {nome} non riuscito: {errore}', 'error')

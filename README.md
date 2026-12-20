@@ -51,8 +51,9 @@ usa allo stesso modo.
   avanzamento per passo, log filtrabile e interruzione. I risultati vanno in
   `output/` di ciascun ramo e i PDF in `output/allegati/` (per il rumore
   `VR8h_totale_aggiornato.pdf` e `Rilievi_Fonometrici.pdf`; per le vibrazioni
-  `misureVIB_HAV.pdf`, `misureVIB_WBV.pdf` e `VR_VIB.pdf`). Il log del backend
-  VRV e `riepilogo_vibrazioni.json` stanno invece in `Vibrazioni/log/`, cosi'
+  `misureVIB_HAV.pdf`, `misureVIB_WBV.pdf` e `VR_VIB.pdf`; i nomi si cambiano
+  in `runner/nomi_pdf.py`). Il log del backend VRV e
+  `riepilogo_vibrazioni.json` stanno invece in `Vibrazioni/log/`, cosi'
   in `output/` restano solo i risultati.
 - **Scrive le relazioni .docx**: dati generali comuni piu' una sezione per il
   rumore e una per le vibrazioni; tabella DPI, tabella dei gruppi omogenei e
@@ -80,6 +81,7 @@ core/
   backend.py                caricamento dei moduli di VRR e VRV
 runner/
   passi.py                  elenco dei passi delle due pipeline
+  nomi_pdf.py               nomi dei PDF salvati in output/allegati/
   protocollo.py             eventi JSON, cattura delle stampe dei backend
   runner_rumore.py          pipeline VRR
   runner_vibrazioni.py      pipeline VRV

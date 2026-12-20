@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from runner import nomi_pdf
 from runner import passi as elenco_passi
 from runner import protocollo
 from runner.protocollo import (GestoreLog, Sequenza, carica_modulo, emetti,
@@ -210,15 +211,15 @@ def costruisci_passi(cfg, stato):
         os.makedirs(cartella_allegati, exist_ok=True)
         qualcosa = False
         for percorso, nome, fogli in (
-                (stato.get('file_misure'), 'misureVIB_HAV', ['HAV']),
-                (stato.get('file_misure'), 'misureVIB_WBV', ['WBV']),
-                (stato.get('file_vr'), 'VR_VIB', None)):
+                (stato.get('file_misure'), nomi_pdf.PDF_MISURE_HAV, ['HAV']),
+                (stato.get('file_misure'), nomi_pdf.PDF_MISURE_WBV, ['WBV']),
+                (stato.get('file_vr'), nomi_pdf.PDF_VR_VIB, None)):
             if not percorso or not os.path.exists(percorso):
                 continue
             try:
                 esporta.esporta_pdf(
                     percorso,
-                    pdf_output=os.path.join(cartella_allegati, f'{nome}.pdf'),
+                    pdf_output=os.path.join(cartella_allegati, nome),
                     fogli=fogli)
                 qualcosa = True
             except Exception as errore:
