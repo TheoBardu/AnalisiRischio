@@ -84,7 +84,8 @@ RISERVA = {
             {'tempo': 6, 'laeq': 7, 'lceq': 8, 'picco_c': 9},
             {'tempo': 12, 'laeq': 13, 'lceq': 14, 'picco_c': 15},
             {'tempo': 16, 'laeq': 17, 'lceq': 18, 'picco_c': 19}],
-        'PONDERA_PER_TEMPO': True, 'TIPO_DEVIAZIONE_STANDARD': 'campione',
+        # media energetica non pesata sui tempi: ISO 9612, formula (3)
+        'PONDERA_PER_TEMPO': False, 'TIPO_DEVIAZIONE_STANDARD': 'campione',
         'GESTISCI_COLONNA_INDICE': True,
     },
     'integrative_rilievi': {
@@ -590,11 +591,11 @@ def verifica(chiave, imp, percorsi):
             except Exception as errore:
                 avvisi.append(f'Controllo dei duplicati non riuscito: {errore}')
             if esito['duplicati']:
+                # lo script li salta: una riga doppia raddoppierebbe i minuti del compito.
+                # Non c'e' quindi niente da confermare, basta dirlo
                 avvisi.append(f'{len(esito["duplicati"])} ID sono già in averaged_data.csv '
-                              f'({", ".join(esito["duplicati"])}): lo script aggiunge '
-                              f'sempre in coda, verrebbero duplicati.')
-                esito['conferma'] = ('Aggiungere comunque? Le righe con gli stessi ID '
-                                     'verranno duplicate.')
+                              f'({", ".join(esito["duplicati"])}) e non verranno aggiunti. '
+                              f'Per aggiornarli cancella prima le righe esistenti.')
 
     elif chiave == 'integrative_rilievi':
         _controlla_foglio(valori['EXCEL_MISURE_INTEGRATIVE'],

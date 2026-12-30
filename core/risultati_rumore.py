@@ -140,14 +140,35 @@ def _contributi(misure, lex8h, t0):
     return misure
 
 
+def _classe_da_valori(lexmax, picco, soglia_media, soglia_alta,
+                      soglia_picco_media, soglia_picco_alta):
+    """
+    Classe calcolata dalle soglie, quando il riepilogo non la riporta.
+
+    Stessa regola di classe_di_rischio() in VRR: la peggiore fra Lex max e
+    picco, e un valore uguale alla soglia resta nella classe inferiore.
+    """
+    if lexmax is None:
+        return ''
+    picco = picco if picco is not None else 0.0
+    if lexmax > soglia_alta or picco > soglia_picco_alta:
+        return 'ALTA'
+    if lexmax > soglia_media or picco > soglia_picco_media:
+        return 'MEDIA'
+    return 'BASSA'
+
+
 def sintesi(percorso_riepilogo, percorso_totale, t0=480.0, limite=87.0,
-            soglia_media=80.0, soglia_alta=85.0):
+            soglia_media=80.0, soglia_alta=85.0, limite_picco=140.0,
+            soglia_picco_media=135.0, soglia_picco_alta=137.0):
     """
     Struttura unica per le schermate Superamenti e Misure singole.
 
-    OUTPUT: {'gruppi': [...], 'conteggi': {...}, 'limite', 'disponibile'}
+    Il picco del riepilogo comprende gia' la sua incertezza: la somma VRR.
+
+    OUTPUT: {'gruppi': [...], 'conteggi': {...}, 'limite', 'limite_picco', 'disponibile'}
         ogni gruppo: code, nome, lex, u, lexmax, picco, leqa, ti, classe,
-                     oltre_limite, attivita [{id, desc, ti, leqa, leqc,
+                     oltre_limite (LEX o picco), oltre_lex, oltre_picco, attivita [{id, desc, ti, leqa, leqc,
                      ppeak, contributo, rossa}]
     """
     riepilogo = leggi_riepilogo(percorso_riepilogo)
@@ -160,9 +181,14 @@ def sintesi(percorso_riepilogo, percorso_totale, t0=480.0, limite=87.0,
 
         lexmax = _numero(riga.get('Lex_max'))
         classe = (riga.get('classe_rischio') or '').upper()
-        if not classe and lexmax is not None:
-            classe = ('ALTA' if lexmax >= soglia_alta
-                      else 'MEDIA' if lexmax >= soglia_media else 'BASSA')
+        picco = _numero(riga.get('L_picco_C'))
+        if not classe:
+            classe = _classe_da_valori(lexmax, picco, soglia_media, soglia_alta,
+                                       soglia_picco_media, soglia_picco_alta)
+
+        # i valori limite di esposizione sono due: 87 dB(A) sul Lex e 140 dB(C) sul picco
+        oltre_lex = lexmax is not None and lexmax > limite
+        oltre_picco = picco is not None and picco > limite_picco
 
         leqa_valori = [_numero(m.get('LeqA')) for m in misure]
         leqa_valori = [v for v in leqa_valori if v is not None]
@@ -180,7 +206,7 @@ def sintesi(percorso_riepilogo, percorso_totale, t0=480.0, limite=87.0,
                 'ppeak': _fmt(misura.get('Ppeak')),
                 'contributo': misura.get('contributo', '—'),
                 # una misura e' "rossa" se da sola supera la soglia di classe alta
-                'rossa': leqa is not None and leqa >= soglia_alta,
+                'rossa': leqa is not None and leqa > soglia_alta,
             })
 
         gruppi.append({
@@ -195,7 +221,9 @@ def sintesi(percorso_riepilogo, percorso_totale, t0=480.0, limite=87.0,
             'ti': f'{sum(ti_valori):g}' if ti_valori else '—',
             'classe': classe or '—',
             'colore': COLORI_CLASSE.get(classe, '#9397ab'),
-            'oltre_limite': lexmax is not None and lexmax > limite,
+            'oltre_limite': oltre_lex or oltre_picco,
+            'oltre_lex': oltre_lex,
+            'oltre_picco': oltre_picco,
             'n_misure': len(misure),
             'attivita': attivita,
         })
@@ -209,6 +237,7 @@ def sintesi(percorso_riepilogo, percorso_totale, t0=480.0, limite=87.0,
         'gruppi': gruppi,
         'conteggi': conteggi,
         'limite': limite,
+        'limite_picco': limite_picco,
         'oltre_limite': sum(1 for g in gruppi if g['oltre_limite']),
         'disponibile': bool(gruppi),
     }

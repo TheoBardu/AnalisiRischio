@@ -5,7 +5,9 @@ meccaniche**. Si apre il programma, si sceglie la cartella dell'azienda, si
 controllano e si correggono i dati, si esegue la valutazione.
 
 `VRR_analisiDati` (rumore) e `VRV_analisiDati` (vibrazioni) fanno da backend e
-**non vengono modificati**: questo progetto ne pilota le funzioni pubbliche.
+restano utilizzabili da soli: questo progetto ne pilota le funzioni pubbliche.
+Le formule usate e le correzioni fatte sulla base della UNI EN ISO 9612:2025
+sono in [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## Avvio
 
@@ -44,9 +46,9 @@ usa allo stesso modo.
   misurati del rumore (`averaged_data.csv`), dati costruttori e misure HAV/WBV
   delle vibrazioni. Le scritture avvengono sulle stesse celle da cui i dati
   sono stati letti, conservando intestazioni e stile, con copia `.bak`.
-- **Controlla i tempi prima di partire**: `analisi_8h` di VRR si ferma con un
-  errore se la somma dei `Ti` di un gruppo non e' esattamente `T0`. La verifica
-  viene fatta prima, con il dettaglio per gruppo.
+- **Controlla i tempi prima di partire**: segnala, gruppo per gruppo, quando la
+  somma dei `Ti` non e' uguale a `T0`. E' solo un avviso: il Lex,8h si riferisce
+  sempre a `T0`, anche con turni piu' corti o piu' lunghi.
 - **Esegue in modo controllato**: Rumore, Vibrazioni oppure Combinato, con
   avanzamento per passo, log filtrabile e interruzione. I risultati vanno in
   `output/` di ciascun ramo e i PDF in `output/allegati/` (per il rumore
@@ -106,7 +108,7 @@ Tutto in **una sola directory**, `~/.analisirischio`
 | file | contenuto |
 |---|---|
 | `config.json` | percorsi di VRR e VRV, modelli e frontespizi .docx, logo, tema, ultima root aperta |
-| `parametri_rumore.json` | `T0`, `u2m`, `u_pos`, versione firmware, limite Lex,8h |
+| `parametri_rumore.json` | `T0`, `u2m`, `u_pos`, `u2_picco`, `PICCO_U_ESTESA`, versione firmware, limiti Lex,8h e picco, soglie delle classi |
 | `parametri_vibrazioni.json` | `C_P_HAV`, `C_P_WBV`, `C_S`, soglie, decimali, export PDF |
 | `parametri_utility_rumore.json` | impostazioni delle utility delle tracce: blocchi, soglie, fogli, colonne, gruppi |
 | `progetti_recenti.json` | ultime cartelle aperte |
@@ -181,9 +183,9 @@ formato; si attiva solo il pulsante adatto all'estensione scelta.
   `inserisci_misure_integrative` da 1, e la conversione la fa
   `core/utility_rumore.py`.
 - **Controlla** verifica file e fogli prima del lancio. Gli ID del foglio
-  integrativo gia' presenti in `averaged_data.csv` vanno confermati, perche' lo
-  script aggiunge sempre in coda e li duplicherebbe; prima della prima aggiunta
-  si fa `averaged_data.csv.bak`.
+  integrativo gia' presenti in `averaged_data.csv` vengono segnalati e lo script
+  li salta: per aggiornarli si cancellano prima le righe esistenti. Prima della
+  prima aggiunta si fa `averaged_data.csv.bak`.
 - Per l'allungamento **Controlla** dice durata attuale, copie e durata finale.
   Prima del lancio si fa `<traccia>.bak`; una traccia che dura gia' quanto
   richiesto va confermata, perche' lo script aggiunge comunque altre copie.
@@ -211,6 +213,9 @@ scelta: se il valore salvato e' vuoto, e' un nome senza cartella (file delle
 versioni precedenti) o punta a un'altra cartella, all'apertura viene riportato
 sul file di pari nome, sul default di `frontespizio_<ramo>` in `config.json` o
 sul primo disponibile, cosi' menu, file e documento dicono sempre la stessa cosa.
+
+La **data di scadenza** non si scrive: e' la data di emissione piu'
+`ANNI_REVISIONE` anni (4, in `core/configurazione.py`).
 
 Tabelle DPI, gruppi omogenei ed esposizioni A(8) non si compilano: arrivano
 dai risultati dell'analisi e si vedono in sola lettura nelle tre linguette

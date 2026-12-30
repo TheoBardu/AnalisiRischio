@@ -78,15 +78,20 @@ def _classe_breve(testo):
 
 
 def _classe_da_valore(a8max, tipo, parametri):
-    """Classe calcolata dalle soglie, quando il foglio non la riporta."""
+    """
+    Classe calcolata dalle soglie, quando il foglio non la riporta.
+
+    Un valore uguale alla soglia resta nella classe inferiore, come in VRV e
+    nella tabella della relazione.
+    """
     valore = _numero(a8max)
     if valore is None:
         return ''
     media = parametri.get(f'SOGLIA_MEDIA_{tipo}', 2.5 if tipo == 'HAV' else 0.5)
     alta = parametri.get(f'SOGLIA_ALTA_{tipo}', 5.0 if tipo == 'HAV' else 1.0)
-    if valore >= alta:
+    if valore > alta:
         return 'ALTA'
-    if valore >= media:
+    if valore > media:
         return 'MEDIA'
     return 'BASSA'
 

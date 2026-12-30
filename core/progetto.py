@@ -357,6 +357,9 @@ def leggi_dati_relazione(root):
         return esito
     if not isinstance(dati, dict):
         return esito
+    # la scadenza si ricalcola sempre dalla data di revisione: nei file salvati prima
+    # poteva essere stata scritta a mano, e sbagliata
+    dati['data_scadenza'] = configurazione.data_scadenza(dati.get('data_emissione'))
     esito['trovato'] = True
     esito['dati'] = dati
     return esito
@@ -376,9 +379,12 @@ def scrivi_dati_relazione(root, dati):
         return {'ok': False, 'percorso': '', 'esisteva': False,
                 'errore': 'Nessuna cartella di lavoro aperta.'}
     esisteva = os.path.exists(percorso)
+    dati = dict(dati or {})
+    # come in lettura: nel file va sempre la scadenza calcolata
+    dati['data_scadenza'] = configurazione.data_scadenza(dati.get('data_emissione'))
     try:
         with open(percorso, 'w', encoding='utf-8') as f:
-            json.dump(dati or {}, f, indent=2, ensure_ascii=False)
+            json.dump(dati, f, indent=2, ensure_ascii=False)
     except OSError as errore:
         return {'ok': False, 'percorso': percorso, 'esisteva': esisteva,
                 'errore': str(errore)}

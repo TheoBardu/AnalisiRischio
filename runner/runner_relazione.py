@@ -38,6 +38,7 @@ from runner import protocollo
 from runner.protocollo import Sequenza, carica_modulo, emetti, log, parametri_backend
 
 NOME_VR8H_RIEPILOGO = 'VR8h_riepilogo.xlsx'
+NOME_VR8H_TOTALE = 'VR8h_totale.xlsx'
 NOME_MISURE_VIB = 'misureVIB.xlsx'
 NOME_VR_VIB = 'VR_VIB.xlsx'
 
@@ -99,6 +100,12 @@ def _contesto_utente(cfg, ramo):
     campi = dict(modulo_contesto.campi_vuoti(modulo_contesto.blocchi_di(ramo)))
     campi.update(cfg.get('campi', {}) or {})
 
+    # la scadenza non si legge dal modulo: e' sempre data di revisione + ANNI_REVISIONE
+    modulo_contesto.aggiorna_scadenza(campi)
+    if campi.get('data_emissione') and not campi['data_scadenza']:
+        log(f'Data di emissione "{campi["data_emissione"]}" non riconosciuta (serve '
+            f'gg/mm/aaaa): la data di scadenza resta vuota.', 'warning')
+
     # i modelli inseriscono le date dei rilievi a meta' frase: serve una
     # stringa, non la lista che l'interfaccia raccoglie
     date = campi.get('date_misurazione', '')
@@ -158,6 +165,8 @@ def passi_rumore(cfg, stato):
     sys.path.insert(0, cartella_vrr)
     scheda = cfg.get('scheda', '')
     riepilogo = os.path.join(cfg.get('output', ''), NOME_VR8H_RIEPILOGO)
+    totale = os.path.join(cfg.get('output', ''), NOME_VR8H_TOTALE)
+    par = cfg.get('parametri', {}) or {}
     campi = cfg.get('campi', {}) or {}
     template, frontespizio, logo, uscita = _percorsi_documento(cfg, 'rumore')
 
@@ -191,6 +200,10 @@ def passi_rumore(cfg, stato):
             raise FileNotFoundError(
                 f'{NOME_VR8H_RIEPILOGO} non trovato in {cfg.get("output", "")}: '
                 f'esegui prima l\'analisi del rumore.')
+        if not os.path.isfile(totale):
+            raise FileNotFoundError(
+                f'{NOME_VR8H_TOTALE} non trovato in {cfg.get("output", "")}: '
+                f'esegui prima l\'analisi del rumore.')
 
         stato['doc'] = DocxTemplate(template)
         df_mansioni = backend.leggi_scheda_mansioni(scheda)
@@ -198,6 +211,18 @@ def passi_rumore(cfg, stato):
         stato['righe_heg'] = backend.carica_riepilogo_heg(
             riepilogo, backend.carica_vibrazioni(df_mansioni))
         stato['dpi'] = backend.carica_dpi(scheda)
+
+        # misure sopra i valori superiori di azione, con le stesse soglie e la stessa
+        # incertezza sul picco usate da analisi_8h per la classe di rischio
+        from analisi_datiVR import incertezza_picco
+        parametri_picco = (float(par.get('u2_picco', 1.4)), float(par.get('u_pos', 1.0)),
+                           bool(par.get('PICCO_U_ESTESA', True)))
+        # valori citati nel testo della relazione
+        stato['incertezza_picco'] = backend.contesto_incertezza_picco(*parametri_picco)
+        stato['sopra_soglia'] = backend.carica_misure_sopra_soglia(
+            totale, incertezza_picco(*parametri_picco),
+            soglia_leqa=float(par.get('SOGLIA_ALTA', 85.0)),
+            soglia_picco=float(par.get('SOGLIA_PICCO_ALTA', 137.0)))
         log(f'Gruppi omogenei: {len(stato["righe_heg"])}, '
             f'mansioni: {len(stato["mansioni"])}, DPI: {len(stato["dpi"])}')
         return True
@@ -214,7 +239,9 @@ def passi_rumore(cfg, stato):
             'tabella_HEG': righe_heg,
             'HEG_med': backend.filtra_per_classe(righe_heg, 'MEDIA'),
             'HEG_alto': backend.filtra_per_classe(righe_heg, 'ALTA'),
+            'misure_sopra_soglia': stato['sopra_soglia'],
         })
+        stato['contesto'].update(stato['incertezza_picco'])
         log(f'Classe MEDIA: {len(stato["contesto"]["HEG_med"])}, '
             f'classe ALTA: {len(stato["contesto"]["HEG_alto"])}')
         return True

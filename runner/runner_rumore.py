@@ -81,6 +81,12 @@ def costruisci_passi(cfg, stato):
     sys.path.insert(0, cartella_vrr)
     analisi_datiVR = carica_modulo(cartella_vrr, 'analisi_datiVR')
 
+    # incertezza da sommare al picco (ISO 9612, allegato H.2): la stessa per le schede
+    # dei gruppi omogenei e per i rilievi fonometrici, cosi' i due file coincidono
+    u2_picco = float(par.get('u2_picco', 1.4))
+    u_pos = float(par.get('u_pos', 1.0))
+    picco_u_estesa = bool(par.get('PICCO_U_ESTESA', True))
+
     def pulizia():
         """
         Rimuove i risultati dell'esecuzione precedente.
@@ -163,7 +169,14 @@ def costruisci_passi(cfg, stato):
             cartella_output, stato['df_HEG'],
             T0=float(par.get('T0', 480.0)),
             u2m=float(par.get('u2m', 0.7)),
-            u_pos=float(par.get('u_pos', 1.0)))
+            u_pos=u_pos,
+            u2_picco=u2_picco,
+            picco_u_estesa=picco_u_estesa,
+            # soglie delle classi di rischio, su Lex max e sul picco con incertezza
+            soglia_media=float(par.get('SOGLIA_MEDIA', 80.0)),
+            soglia_alta=float(par.get('SOGLIA_ALTA', 85.0)),
+            soglia_picco_media=float(par.get('SOGLIA_PICCO_MEDIA', 135.0)),
+            soglia_picco_alta=float(par.get('SOGLIA_PICCO_ALTA', 137.0)))
         return True
 
     def dpi():
@@ -184,7 +197,10 @@ def costruisci_passi(cfg, stato):
         df_scheda = _leggi_scheda_rilievi(crea, scheda or
                                           os.path.join(main_directory, NOME_SCHEDA))
         destinazione = os.path.join(cartella_output, NOME_RILIEVI)
-        crea.write_excel(df_avg, df_mis, df_scheda, destinazione)
+        # l'incertezza arriva dai parametri dell'interfaccia, non da parameters.py di VRR
+        crea.write_excel(df_avg, df_mis, df_scheda, destinazione,
+                         u_picco=analisi_datiVR.incertezza_picco(u2_picco, u_pos,
+                                                                 picco_u_estesa))
         log(f'{NOME_RILIEVI} creato in {cartella_output}')
         return True
 

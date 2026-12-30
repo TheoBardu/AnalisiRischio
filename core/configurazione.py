@@ -20,6 +20,16 @@ da li' si leggono soltanto i valori di default al primo avvio.
 
 import json
 import os
+from datetime import datetime
+
+# Validita' della valutazione dei rischi, in anni: la data di scadenza delle relazioni
+# (rumore e vibrazioni) e' la data di revisione piu' questo numero di anni.
+# E' l'unico punto da modificare per cambiarla: vedi data_scadenza() in fondo al file.
+ANNI_REVISIONE = 4
+
+# Formati accettati per la data di revisione scritta nel modulo; la scadenza esce
+# sempre nel primo, gg/mm/aaaa
+FORMATI_DATA = ('%d/%m/%Y', '%d-%m-%Y', '%d.%m.%Y', '%d/%m/%y')
 
 NOME_CARTELLA = '.analisirischio'
 
@@ -38,12 +48,23 @@ SOTTOCARTELLA_FRONTESPIZI = {'rumore': 'RUM', 'vibrazioni': 'VIB'}
 # avvio: da quel momento in poi fa fede il contenuto della directory di config.
 DEFAULT_RUMORE = {
     'T0': 480.0,            # minuti della giornata lavorativa di riferimento
-    'u2m': 0.7,             # incertezza del metodo di misura
+    'u2m': 0.7,             # incertezza dello strumento sul LAeq (0.7 classe 1, 1.5 classe 2)
     'u_pos': 1.0,           # incertezza di posizionamento del microfono
+    'u2_picco': 1.4,        # incertezza dello strumento sul picco (ISO 9612, allegato H.2)
+    # Incertezza sommata al picco Lpicco,C, da cui dipende anche la classe di rischio:
+    #   True  -> incertezza estesa U = 1.65 * u  (+2.8 dB)
+    #   False -> incertezza tipo u della norma   (+1.7 dB)
+    # Si cambia dalla schermata Cartella di lavoro, con la casella dedicata
+    'PICCO_U_ESTESA': True,
     'VERSIONE_FIRMWARE': '2',   # firmware del fonometro VR: '1' oppure '2'
     'LIMITE_LEX8H': 87.0,   # valore limite di esposizione, dBA
-    'SOGLIA_MEDIA': 80.0,   # Lex max: sotto questo valore la classe e' BASSA
-    'SOGLIA_ALTA': 85.0,    # Lex max: da questo valore la classe e' ALTA
+    'LIMITE_PICCO': 140.0,  # valore limite di esposizione sul picco, dBC
+    # soglie delle classi, come nella tabella della relazione: un valore uguale alla
+    # soglia resta nella classe inferiore. Vale la peggiore fra Lex max e picco
+    'SOGLIA_MEDIA': 80.0,   # Lex max, dBA: fino a questo valore la classe e' BASSA
+    'SOGLIA_ALTA': 85.0,    # Lex max, dBA: oltre questo valore la classe e' ALTA
+    'SOGLIA_PICCO_MEDIA': 135.0,  # picco con incertezza, dBC: fino a qui BASSA
+    'SOGLIA_PICCO_ALTA': 137.0,   # picco con incertezza, dBC: oltre ALTA
     # rileggere i file di misura ricalcola averaged_data.csv da zero,
     # perdendo le misure corrette o aggiunte a mano: non e' il default
     'rileggi_misure': False,
@@ -262,3 +283,28 @@ def percorso_frontespizio(nome):
     if os.path.isabs(nome):
         return nome
     return os.path.join(cartella_frontespizi(), nome)
+
+
+def data_scadenza(data_revisione, anni=None):
+    """
+    Data di scadenza della valutazione: stesso giorno, ANNI_REVISIONE anni dopo.
+
+    INPUT:  data_revisione - testo della data, in uno dei FORMATI_DATA
+            anni           - anni di validita'; se manca vale ANNI_REVISIONE
+    OUTPUT: 'gg/mm/aaaa', oppure '' se la data manca o non si riconosce
+    """
+    if anni is None:
+        anni = ANNI_REVISIONE
+    testo = str(data_revisione or '').strip()
+    for formato in FORMATI_DATA:
+        try:
+            data = datetime.strptime(testo, formato)
+        except ValueError:
+            continue
+        try:
+            scadenza = data.replace(year=data.year + anni)
+        except ValueError:
+            # 29 febbraio, e l'anno di arrivo non e' bisestile: ultimo giorno del mese
+            scadenza = data.replace(year=data.year + anni, day=28)
+        return scadenza.strftime(FORMATI_DATA[0])
+    return ''

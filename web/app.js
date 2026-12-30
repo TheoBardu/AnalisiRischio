@@ -620,6 +620,10 @@ SCHERMATE.cartelle = function () {
         </div>
         <div class="field"><label>Valore limite Lex,8h (dBA)</label><input class="input mono" style="font-size:12.5px" data-par-rumore="LIMITE_LEX8H" value="${esc(pr.LIMITE_LEX8H)}"></div>
         <label class="seg-opt" style="justify-content:flex-start;gap:8px;background:transparent;box-shadow:none;padding-left:0">
+          <input type="checkbox" data-par-rumore="PICCO_U_ESTESA" ${pr.PICCO_U_ESTESA !== false ? 'checked' : ''}>
+          <span style="font-size:12px">Somma al picco l'incertezza estesa</span></label>
+        <p style="margin:-4px 0 0;font-size:11px;color:color-mix(in srgb,var(--color-text) 45%,transparent)">Attiva: Lpicco,C + U (1,65·u). Disattiva: Lpicco,C + incertezza tipo u (ISO 9612, all. H.2).</p>
+        <label class="seg-opt" style="justify-content:flex-start;gap:8px;background:transparent;box-shadow:none;padding-left:0">
           <input type="checkbox" data-par-rumore="rileggi_misure" ${pr.rileggi_misure ? 'checked' : ''}>
           <span style="font-size:12px">Rileggi i file di misura</span></label>
         <p style="margin:-4px 0 0;font-size:11px;color:var(--colore-avviso)">Ricalcola averaged_data.csv da zero: le misure corrette o aggiunte a mano vanno perse.</p>
@@ -793,7 +797,7 @@ function bannerTempi() {
   }
   const elenchi = t.sforati.map((g) => `<span class="tag" style="margin-right:6px">GrOm ${esc(g.code)} · ${esc(g.tot)} min <span style="color:var(--colore-avviso)">${esc(g.delta)}</span></span>`).join('');
   return `<div id="banner-tempi" class="avviso"><i class="ph-fill ph-warning-circle"></i>
-    <div><div style="margin-bottom:6px">${t.sforati.length} gruppi omogenei con somma dei Ti diversa da T₀ (${t.t0} min) — l'analisi Lex,8h si fermerebbe con un errore.</div>
+    <div><div style="margin-bottom:6px">${t.sforati.length} gruppi omogenei con somma dei Ti diversa da T₀ (${t.t0} min) — il Lex,8h viene comunque riferito a T₀: controlla che i tempi siano corretti.</div>
     <div>${elenchi}</div></div></div>`;
 }
 
@@ -1008,8 +1012,8 @@ SCHERMATE.superamenti = function () {
           <td><span style="width:7px;height:7px;border-radius:50%;background:${g.colore};display:inline-block;margin-right:8px"></span>
               <span class="mono" style="opacity:.55;margin-right:6px">${esc(g.code)}</span>${esc(g.nome)}</td>
           <td class="mono">${esc(g.lex)}</td><td class="mono">${esc(g.u)}</td>
-          <td class="mono"${g.oltre_limite ? ' style="color:var(--colore-testo-allerta);font-weight:600"' : ''}>${esc(g.lexmax)}</td>
-          <td class="mono">${esc(g.picco)}</td><td class="mono">${esc(g.leqa)}</td><td class="mono">${esc(g.ti)}</td>
+          <td class="mono"${g.oltre_lex ? ' style="color:var(--colore-testo-allerta);font-weight:600"' : ''}>${esc(g.lexmax)}</td>
+          <td class="mono"${g.oltre_picco ? ' style="color:var(--colore-testo-allerta);font-weight:600"' : ''}>${esc(g.picco)}</td><td class="mono">${esc(g.leqa)}</td><td class="mono">${esc(g.ti)}</td>
           <td><span class="tag" style="color:${g.colore};box-shadow:inset 0 0 0 1px ${g.colore}66">${esc(g.classe)}</span></td>
         </tr>`).join('')}</tbody></table></div>`;
   } else if (vista === 'semaforo') {
@@ -1052,7 +1056,7 @@ SCHERMATE.superamenti = function () {
 
   return `
   ${intestazione('Superamenti del valore limite',
-      `${r.gruppi.length} gruppi omogenei · limite Lex,8h ${r.limite} dBA`,
+      `${r.gruppi.length} gruppi omogenei · limite Lex,8h ${r.limite} dBA · picco ${r.limite_picco} dBC`,
       `<span class="tag" style="color:var(--colore-classe-alta);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--colore-classe-alta) 40%, transparent)"><i class="ph-fill ph-warning-circle" style="margin-right:5px"></i>${r.conteggi.ALTA || 0} in classe ALTA</span>`)}
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <div class="seg">${scelta('sinottico', 'Quadro sinottico', 'ph ph-table')}${scelta('semaforo', 'Semaforo', 'ph ph-columns')}${scelta('dettaglio', 'Dettaglio gruppo', 'ph ph-rows')}</div>
@@ -1976,7 +1980,10 @@ SCHERMATE.relazione = function () {
         <input ${base.replace('class="input', 'class="input mono')} style="font-size:11.5px;flex:1;min-width:0" ${attributo} value="${esc(valore)}">
         <button class="btn btn-secondary" data-azione="scegli-logo"><i class="ph ph-folder-open"></i></button></div>`;
     }
-    return `<input ${base} ${attributo} value="${esc(valore)}">`;
+    // campo calcolato dal programma (data_scadenza): si vede ma non si scrive
+    const bloccato = c.sola_lettura
+      ? ' readonly tabindex="-1" title="calcolata dalla data di emissione"' : '';
+    return `<input ${base} ${attributo} value="${esc(valore)}"${bloccato}>`;
   };
 
   const campo = (perChiave) => (chiave, dentroUnaRiga) => {
@@ -2423,6 +2430,17 @@ suClic('[data-scheda-relazione]', (nodo) => { S.relazione.scheda = nodo.dataset.
 async function impostaCampoRelazione(nodo) {
   const chiave = nodo.dataset.campoRelazione;
   S.relazione.campi[chiave] = nodo.type === 'checkbox' ? nodo.checked : nodo.value;
+  // la scadenza segue la data di revisione: la calcola il programma e qui si
+  // aggiorna la sola casella, senza ridisegnare, per non perdere il cursore
+  if (chiave === 'data_emissione') {
+    const data = nodo.value;
+    const esito = await chiama('data_scadenza', { data_emissione: data });
+    // nel frattempo si puo' aver scritto altro: vale solo l'ultima risposta
+    if (S.relazione.campi.data_emissione !== data) return;
+    S.relazione.campi.data_scadenza = esito.data_scadenza || '';
+    const casella = document.querySelector('[data-campo-relazione="data_scadenza"]');
+    if (casella) casella.value = S.relazione.campi.data_scadenza;
+  }
   // il frontespizio cambia lo stato del ramo e la tabella dei valori
   // automatici: un menu si puo' ridisegnare senza perdere niente, un campo di
   // testo no (perderebbe il cursore mentre si scrive)

@@ -16,6 +16,8 @@ precompilate dai risultati dell'analisi: tabella_HEG dal riepilogo del rumore,
 tabella_dpi dal foglio Scheda_DPI e tabella_vibrazioni dalle schede A(8).
 """
 
+from core import configurazione
+
 # Testi predefiniti: sono esattamente quelli della SEZIONE 1 dei due backend,
 # cosi' un progetto nuovo parte compilato come partiva prima a mano.
 TESTO_OTOTOSSICHE = ('Si faccia riferimento al documento di valutazione del '
@@ -38,6 +40,7 @@ ORARIO_VIBRAZIONI = 'Lunedì – Venerdì  8:00÷12:00  13:00÷17:00'
 #   valore    - valore predefinito
 #   mono      - campo da mostrare in monospazio, perche' contiene numeri o date
 #   larghezza - larghezza fissa, per i campi molto corti
+#   sola_lettura - campo calcolato dal programma, mostrato ma non modificabile
 CAMPI_COMUNI = [
     {'chiave': 'nome_azienda', 'gruppo': 'Azienda'},
     {'chiave': 'indirizzo_azienda', 'gruppo': 'Azienda'},
@@ -54,7 +57,8 @@ CAMPI_COMUNI = [
 
     {'chiave': 'revisione', 'gruppo': 'Documento', 'mono': True, 'valore': 'rev.01'},
     {'chiave': 'data_emissione', 'gruppo': 'Documento', 'mono': True},
-    {'chiave': 'data_scadenza', 'gruppo': 'Documento', 'mono': True},
+    # calcolata: data_emissione + ANNI_REVISIONE (core/configurazione.py)
+    {'chiave': 'data_scadenza', 'gruppo': 'Documento', 'mono': True, 'sola_lettura': True},
     {'chiave': 'motivo_revisione', 'gruppo': 'Documento'},
 
     {'chiave': 'giornate', 'gruppo': 'Misurazioni', 'mono': True, 'larghezza': '90px'},
@@ -203,6 +207,20 @@ def campi_vuoti(blocchi=('comuni', 'rumore', 'vibrazioni')):
             for campo in elenco_campi(blocchi)}
 
 
+def aggiorna_scadenza(campi):
+    """
+    Riscrive data_scadenza a partire da data_emissione, la data della revisione.
+
+    Si richiama ogni volta che i campi vengono letti, salvati o usati per il
+    documento: una scadenza sbagliata, scritta a mano in un vecchio
+    relazione_dati.json, non puo' cosi' arrivare nella relazione.
+
+    OUTPUT: lo stesso dizionario, aggiornato
+    """
+    campi['data_scadenza'] = configurazione.data_scadenza(campi.get('data_emissione'))
+    return campi
+
+
 def blocchi_di(ramo):
     """Blocchi di campi che servono a un ramo. OUTPUT: tupla di nomi."""
     if ramo in ('rumore', 'vibrazioni'):
@@ -284,6 +302,7 @@ def costruisci(campi, gruppi_rumore=None, gruppi_vibrazioni=None,
 
     contesto = dict(campi_vuoti(blocchi_di(ramo)))
     contesto.update({k: v for k, v in (campi or {}).items()})
+    aggiorna_scadenza(contesto)
 
     # date_misurazione nei modelli e' una lista: si accetta anche il testo
     # separato da virgole scritto nel modulo

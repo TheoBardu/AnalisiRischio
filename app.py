@@ -271,7 +271,10 @@ class Ponte(QObject):
             ramo.get('vr8h_riepilogo', ''), ramo.get('vr8h_totale', ''),
             t0=float(par.get('T0', 480)), limite=float(par.get('LIMITE_LEX8H', 87)),
             soglia_media=float(par.get('SOGLIA_MEDIA', 80)),
-            soglia_alta=float(par.get('SOGLIA_ALTA', 85)))
+            soglia_alta=float(par.get('SOGLIA_ALTA', 85)),
+            limite_picco=float(par.get('LIMITE_PICCO', 140)),
+            soglia_picco_media=float(par.get('SOGLIA_PICCO_MEDIA', 135)),
+            soglia_picco_alta=float(par.get('SOGLIA_PICCO_ALTA', 137)))
 
     def _azione_misure_singole(self, dati):
         ramo = self.scansione.get('rumore', {})
@@ -662,6 +665,16 @@ class Ponte(QObject):
             'cartelle_frontespizi': {ramo: configurazione.cartella_frontespizi(ramo)
                                      for ramo in ('rumore', 'vibrazioni')},
         }
+
+    def _azione_data_scadenza(self, dati):
+        """
+        Scadenza della data di revisione che si sta scrivendo nel modulo.
+
+        Il calcolo sta solo in core/configurazione.py (ANNI_REVISIONE): la
+        pagina lo chiede qui invece di ripeterlo in JavaScript.
+        """
+        return {'data_scadenza':
+                configurazione.data_scadenza(dati.get('data_emissione'))}
 
     def _azione_relazione_dati_file(self, dati):
         """

@@ -201,9 +201,9 @@ def verifica_tempi(mansioni, colonne=None, t0=480.0):
     """
     Somma i Ti per gruppo omogeneo e segnala gli scostamenti da T0.
 
-    analisi_8h di VRR interrompe l'analisi se la somma dei Ti di un gruppo non
-    e' esattamente T0: conviene accorgersene qui, con il dettaglio per gruppo,
-    invece di leggerlo in un traceback.
+    E' un avviso, non un errore: il Lex,8h si calcola sempre sulla giornata di
+    riferimento T0 (ISO 9612, formula 5), anche con turni piu' lunghi o piu'
+    corti. Una somma diversa puo' pero' nascondere un tempo scritto male.
 
     OUTPUT: {'t0', 'gruppi': [{code, nome, tot, delta, oltre}], 'sforati': [...]}
     """
